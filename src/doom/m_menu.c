@@ -1147,13 +1147,16 @@ static void M_DrawPSPControls(void);
 #define PSP_CONTROLS_TOP     38     // y of the first visible row
 
 static void M_PSPDeadZone(int choice);
+static void M_PSPStickCurve(int choice);
 
-// Stick dead zone slider: 0-30% in steps of 3 (11 positions).
-#define PSP_DEAD_ZONE_STEP  3
-#define PSP_DEAD_ZONE_MAX   30
+// Slider ranges: stick dead zone 0-40%, aim curve exponent 1.0-4.0 (in
+// tenths), both in steps of 1.
+#define PSP_DEAD_ZONE_MAX   40
+#define PSP_CURVE_MIN       10
+#define PSP_CURVE_MAX       40
 
-// One row per control, then "Always run", the stick dead zone slider and
-// "Reset to defaults".
+// One row per control, then "Always run", the stick dead zone and aim
+// curve sliders and "Reset to defaults".
 static menuitem_t PSPControlsMenu[] =
 {
     {1, "", M_PSPControlsSelect, 0},
@@ -1167,6 +1170,7 @@ static menuitem_t PSPControlsMenu[] =
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},        // NUM_PSP_CONTROLS: always run
     {2, "", M_PSPDeadZone, 0},              // NUM_PSP_CONTROLS + 1
+    {2, "", M_PSPStickCurve, 0},            // NUM_PSP_CONTROLS + 2
     {1, "", M_PSPControlsSelect, 0},
 };
 
@@ -1238,27 +1242,51 @@ static void M_PSPControlsSelect(int choice)
     psp_bind_state = PSP_BIND_WAIT_RELEASE;
 }
 
-// Slider: choice 0 = left (smaller), 1 = right (larger). Snaps to steps,
-// so a hand-edited default.cfg value joins the slider's positions.
+// A slider moved since the last save.
+static boolean psp_config_dirty;
+
+// Sliders: choice 0 = left (smaller), 1 = right (larger), one step.
+static void M_PSPStep(int *value, int choice, int min, int max)
+{
+    *value += choice ? 1 : -1;
+    *value = *value < min ? min : *value > max ? max : *value;
+
+    // Saved by M_Ticker when the page is left (HOME doesn't save).
+    psp_config_dirty = true;
+}
+
 static void M_PSPDeadZone(int choice)
 {
-    int pos = psp_stick_dead_zone / PSP_DEAD_ZONE_STEP;
+    M_PSPStep(&psp_stick_dead_zone, choice, 0, PSP_DEAD_ZONE_MAX);
+}
 
-    if (choice == 0 && pos * PSP_DEAD_ZONE_STEP == psp_stick_dead_zone)
+static void M_PSPStickCurve(int choice)
+{
+    M_PSPStep(&psp_stick_curve, choice, PSP_CURVE_MIN, PSP_CURVE_MAX);
+}
+
+// A slider for a value in min..max: the menu thermometer, 10 segments wide,
+// with the knob placed in proportion (the value itself is in the label).
+static void M_PSPDrawSlider(int x, int y, int value, int min, int max)
+{
+    int i, pos;
+
+    value = value < min ? min : value > max ? max : value;
+
+    V_DrawPatchDirect(x, y, W_CacheLumpName(DEH_String("M_THERML"),
+                                            PU_CACHE));
+    for (i = 0; i < 10; ++i)
     {
-        --pos;
+        V_DrawPatchDirect(x + 8 + i * 8, y,
+                          W_CacheLumpName(DEH_String("M_THERMM"), PU_CACHE));
     }
-    else if (choice == 1)
-    {
-        ++pos;
-    }
+    V_DrawPatchDirect(x + 88, y, W_CacheLumpName(DEH_String("M_THERMR"),
+                                                 PU_CACHE));
 
-    pos = pos < 0 ? 0 : pos;
-    pos = pos > PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP
-        ? PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP : pos;
-    psp_stick_dead_zone = pos * PSP_DEAD_ZONE_STEP;
-
-    M_SaveDefaults();
+    // The knob anywhere along the 80-pixel track (knob 8 wide).
+    pos = (value - min) * 72 / (max - min);
+    V_DrawPatchDirect(x + 8 + pos, y, W_CacheLumpName(DEH_String("M_THERMO"),
+                                                      PU_CACHE));
 }
 
 static void M_PSPBind(int button)
@@ -1372,17 +1400,25 @@ static void M_PSPControlsRow(int row, int y)
     else if (row == NUM_PSP_CONTROLS + 1)
     {
         char label[24];
-        int dot = psp_stick_dead_zone / PSP_DEAD_ZONE_STEP;
 
         M_snprintf(label, sizeof(label), "DEAD ZONE %d%%",
                    psp_stick_dead_zone);
         M_WriteText(PSPControlsDef.x, y, label);
 
         // The thermometer (13 px tall) centred on the 7 px text line.
-        dot = dot > PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP
-            ? PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP : dot;
-        M_DrawThermo(PSPControlsDef.x + 130, y - 3,
-                     PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP + 1, dot);
+        M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3, psp_stick_dead_zone,
+                        0, PSP_DEAD_ZONE_MAX);
+    }
+    else if (row == NUM_PSP_CONTROLS + 2)
+    {
+        char label[24];
+
+        // The exponent: 1.0 is linear; higher is finer near the centre.
+        M_snprintf(label, sizeof(label), "AIM CURVE %d.%d",
+                   psp_stick_curve / 10, psp_stick_curve % 10);
+        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3, psp_stick_curve,
+                        PSP_CURVE_MIN, PSP_CURVE_MAX);
     }
     else
     {
@@ -2573,6 +2609,15 @@ void M_SetupNextMenu(menu_t *menudef)
 //
 void M_Ticker (void)
 {
+#ifdef __PSP__
+    // Slider changes are saved once the Controls page is left (a save to
+    // the memory stick takes ~80 ms: saving every step stuttered).
+    if (psp_config_dirty && (!menuactive || currentMenu != &PSPControlsDef))
+    {
+        psp_config_dirty = false;
+        M_SaveDefaults();
+    }
+#endif
     if (--skullAnimCounter <= 0)
     {
 	whichSkull ^= 1;

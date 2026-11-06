@@ -34,6 +34,7 @@
 
 #include "r_local.h"
 #include "r_sky.h"
+#include "psp_perf.h" // PERF-LOG
 
 
 
@@ -997,17 +998,23 @@ void R_RenderPlayerView (player_t* player)
     NetUpdate ();
 
     // The head node is the last node output.
+    PERF_BEGIN(PERF_R_BSP); // PERF-LOG
     R_RenderBSPNode (numnodes-1);
-    
+    PERF_END(PERF_R_BSP); // PERF-LOG
+
     // Check for new console commands.
     NetUpdate ();
-    
+
+    PERF_BEGIN(PERF_R_PLANES); // PERF-LOG
     R_DrawPlanes ();
-    
+    PERF_END(PERF_R_PLANES); // PERF-LOG
+
     // Check for new console commands.
     NetUpdate ();
-    
+
+    PERF_BEGIN(PERF_R_MASKED); // PERF-LOG
     R_DrawMasked ();
+    PERF_END(PERF_R_MASKED); // PERF-LOG
 
     // Check for new console commands.
     NetUpdate ();				

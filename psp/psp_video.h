@@ -25,6 +25,12 @@ void PSPVideo_SetPalette(const SDL_Color *palette);
 void PSPVideo_SetRenderLayer(unsigned char *buf, int w, int h,
                              int transparent);
 
+// The render layer's own VRAM (480x272 bytes, uncached), for rendering into
+// directly: pass it to SetRenderLayer and nothing is copied per frame.
+// Safe because Present waits for the GPU to finish before returning, so the
+// GPU never reads it while the next frame is drawn.
+unsigned char *PSPVideo_VramRenderBuffer(void);
+
 // Per frame (native widescreen): whether to show the render layer, and the
 // 2D row (0-199) from which the screen sides beside the 4:3 picture are
 // filled with the border flat (-1: no fill).

@@ -28,6 +28,26 @@
 
 static Uint32 basetime = 0;
 
+#ifdef __PSP__
+#include "psp_platform.h"
+
+// The clock without the time spent suspended (see psp_platform.c), and
+// never going backwards.
+static Uint32 PSP_GetTicks(void)
+{
+    static Uint32 last;
+    Uint32 ticks = PSP_AdjustTicks(SDL_GetTicks());
+
+    if ((Sint32) (ticks - last) < 0)
+    {
+        ticks = last;
+    }
+    last = ticks;
+    return ticks;
+}
+#define SDL_GetTicks PSP_GetTicks
+#endif
+
 int  I_GetTime (void)
 {
     Uint32 ticks;

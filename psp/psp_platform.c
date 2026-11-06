@@ -16,6 +16,9 @@
 #include <pspkernel.h>
 #include <psppower.h>
 
+#include "SDL.h"
+
+#include "psp_mp3music.h"
 #include "psp_platform.h"
 #include "psp_perf.h"   // PERF-LOG
 
@@ -40,11 +43,64 @@ static int ExitCallback(int arg1, int arg2, void *common)
     return 0;
 }
 
+// Suspend (power switch) and resume. Memory stick reads in progress fail,
+// files open before the suspend may be unreadable after it, and the Media
+// Engine is reset, so the MP3 decoder's handle is lost. The music thread
+// closes its song here and reopens it on resume; WAD reads retry
+// (w_file_stdc.c). The game clock skips the time spent suspended.
+static volatile int power_suspended;
+static volatile unsigned int suspend_start_ms, suspended_ms;
+static volatile unsigned int resume_count;
+
+static int PowerCallback(int unknown, int info, void *common)
+{
+    if ((info & (PSP_POWER_CB_SUSPENDING | PSP_POWER_CB_STANDBY))
+     && !power_suspended)
+    {
+        suspend_start_ms = SDL_GetTicks();
+        power_suspended = 1;
+        PSPMp3_Suspend();       // waits (briefly) for the song to close
+    }
+    else if ((info & PSP_POWER_CB_RESUME_COMPLETE) && power_suspended)
+    {
+        suspended_ms += SDL_GetTicks() - suspend_start_ms;
+        power_suspended = 0;
+        ++resume_count;
+        PSPMp3_Resume();
+    }
+
+    return 0;
+}
+
+unsigned int PSP_AdjustTicks(unsigned int ticks)
+{
+    // Between suspend and resume (and in the moments after waking, before
+    // the resume callback has run) the clock stands still.
+    if (power_suspended)
+    {
+        ticks = suspend_start_ms;
+    }
+    return ticks - suspended_ms;
+}
+
+unsigned int PSP_ResumeCount(void)
+{
+    return resume_count;
+}
+
 static int CallbackThread(SceSize args, void *argp)
 {
     int cb = sceKernelCreateCallback("ExitCallback", ExitCallback, NULL);
+    int pcb;
 
     sceKernelRegisterExitCallback(cb);
+
+    pcb = sceKernelCreateCallback("PowerCallback", PowerCallback, NULL);
+    if (pcb >= 0)
+    {
+        scePowerRegisterCallback(-1, pcb);
+    }
+
     sceKernelSleepThreadCB();
     return 0;
 }

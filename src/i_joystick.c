@@ -45,9 +45,9 @@ static SDL_Joystick *joystick = NULL;
 // Version of the PSP default button layout last applied. Saved configs
 // keep every binding, so a new default layout is applied over them once,
 // when this is older than PSP_CONTROLS_VERSION.
-// 2: the 2026-11-06 button layout. 3: stick dead zone 10 -> 15 only
-// (bindings kept).
-#define PSP_CONTROLS_VERSION 3
+// 2: the 2026-11-06 button layout. 3, 4: raise the stick dead zone to the
+// new default (bindings kept).
+#define PSP_CONTROLS_VERSION 4
 #define PSP_CONTROLS_LAYOUT_VERSION 2
 static int psp_controls_version = 0;
 #endif
@@ -65,6 +65,9 @@ static int psp_last_buttons = 0;
 // adjustments hard. Slider on the Options > Controls page. The remap
 // starts at the dead zone's edge: just outside it the output is 0.
 int psp_stick_dead_zone = PSP_STICK_DEAD_ZONE_DEFAULT;
+
+// Aim curve exponent in tenths (g_game.c); slider on the Controls page.
+int psp_stick_curve = PSP_STICK_CURVE_DEFAULT;
 
 // Deflection treated as full: nubs seldom reach the very edge.
 #define PSP_NUB_FULL 118
@@ -612,7 +615,7 @@ void I_InitJoystick(void)
                "layout (version %d)\n", PSP_CONTROLS_LAYOUT_VERSION);
         PSP_SetDefaultJoyButtons();
     }
-    else if (psp_controls_version < 3
+    else if (psp_controls_version < PSP_CONTROLS_VERSION
           && psp_stick_dead_zone < PSP_STICK_DEAD_ZONE_DEFAULT)
     {
         printf("I_InitJoystick: stick dead zone %d%% -> %d%%\n",
@@ -922,6 +925,7 @@ void I_BindJoystickVariables(void)
 #ifdef __PSP__
     M_BindIntVariable("psp_controls_version",  &psp_controls_version);
     M_BindIntVariable("psp_stick_dead_zone",   &psp_stick_dead_zone);
+    M_BindIntVariable("psp_stick_curve",       &psp_stick_curve);
 #endif
     M_BindStringVariable("joystick_guid",      &joystick_guid);
     M_BindIntVariable("joystick_index",        &joystick_index);

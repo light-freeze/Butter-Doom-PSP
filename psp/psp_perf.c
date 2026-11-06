@@ -4,8 +4,10 @@
 
 #if defined(__PSP__) && defined(DOOMPSP_PERF)
 
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <pspkernel.h>
@@ -20,7 +22,7 @@
 
 typedef struct
 {
-    const char *name;
+    const char *name;       // short name in the report
     SceUInt64 start;        // 0 when not inside a section
     SceUInt64 total_us;     // since the last report
     SceUInt64 max_us;
@@ -34,20 +36,23 @@ typedef struct
 } perf_section_t;
 
 static perf_section_t sections[PERF_COUNT] = {
-    [PERF_TIC]       = { "tic (game logic)" },
-    [PERF_DISPLAY]   = { "display (all drawing)" },
-    [PERF_RENDER]    = { "  3D view (in display)" },
-    [PERF_SOUNDS]    = { "S_UpdateSounds" },
-    [PERF_EVENTS]    = { "input/events" },
-    [PERF_BLIT]      = { "frame upload" },
-    [PERF_COPY]      = { "frame draw (build list)" },
-    [PERF_GPUWAIT]   = { "GPU wait (sceGuSync)" },
-    [PERF_PRESENT]   = { "present / vblank wait" },
-    [PERF_WADREAD]   = { "WAD reads" },
-    [PERF_SFXEXPAND] = { "sfx convert" },
-    [PERF_OPL]       = { "OPL emulation" },
-    [PERF_MUSICOPEN] = { "MP3 song open" },
-    [PERF_SFXMIX]    = { "sfx mix (512 samples)" },
+    [PERF_TIC]       = { "tic" },       // game logic, per tic
+    [PERF_DISPLAY]   = { "display" },   // all drawing
+    [PERF_RENDER]    = { "3d" },        // the 3D view (in display)
+    [PERF_R_BSP]     = { "walls" },     //   BSP walk + walls (in 3d)
+    [PERF_R_PLANES]  = { "planes" },    //   floors/ceilings (in 3d)
+    [PERF_R_MASKED]  = { "sprites" },   //   sprites/weapon/masked (in 3d)
+    [PERF_SOUNDS]    = { "sounds" },    // S_UpdateSounds
+    [PERF_EVENTS]    = { "input" },
+    [PERF_BLIT]      = { "upload" },    // frame upload (cache writeback)
+    [PERF_COPY]      = { "gulist" },    // building the GU list
+    [PERF_GPUWAIT]   = { "gpu" },       // sceGuSync
+    [PERF_PRESENT]   = { "vblank" },    // present / vblank wait
+    [PERF_WADREAD]   = { "wad" },
+    [PERF_SFXEXPAND] = { "sfxconv" },
+    [PERF_OPL]       = { "opl" },
+    [PERF_MUSICOPEN] = { "mp3open" },
+    [PERF_SFXMIX]    = { "sfxmix" },    // one 512-sample block
 };
 
 static SceUInt64 boot_us, last_stamp_us, report_start_us;
@@ -210,20 +215,23 @@ static SceUInt64 IdleClocks(void)
 
 // CPU time per thread since the last report, from the kernel's run clocks,
 // plus the system idle time. With print == 0 this only records the clocks.
+// The list of threads using at least 0.5% goes to threads_line.
+static char threads_line[256];
+static unsigned int idle_percent;
+
 static void ReportThreads(SceUInt64 interval_us, int print)
 {
     SceUID ids[MAX_THREADS];
     int count = 0, i;
-    char line[512];
-    int len;
+    int len = 0;
     SceUInt64 used = 0;
     SceUInt64 idle = IdleClocks();
 
+    idle_percent = 0;
     if (print && idle != 0 && last_idle_clocks != 0)
     {
-        Perf_Printf("[perf]  CPU idle %u%%\n",
-                    (unsigned int) ((idle - last_idle_clocks) * 100
-                                    / interval_us));
+        idle_percent = (unsigned int) ((idle - last_idle_clocks) * 100
+                                       / interval_us);
     }
     last_idle_clocks = idle;
 
@@ -235,7 +243,7 @@ static void ReportThreads(SceUInt64 interval_us, int print)
         ids[0] = sceKernelGetThreadId();
     }
 
-    len = snprintf(line, sizeof(line), "[perf]  CPU per thread:");
+    threads_line[0] = '\0';
 
     for (i = 0; i < count && i < MAX_THREADS; ++i)
     {
@@ -265,63 +273,82 @@ static void ReportThreads(SceUInt64 interval_us, int print)
             main_thread_us = delta;
         }
 
-        // Only threads using at least 0.5% are listed.
         if (print && delta * 200 >= interval_us
-         && len < (int) sizeof(line) - 48)
+         && len < (int) sizeof(threads_line) - 48)
         {
-            len += snprintf(line + len, sizeof(line) - len, " %s %u%%",
-                            info.name,
+            len += snprintf(threads_line + len, sizeof(threads_line) - len,
+                            " %s %u%%", info.name,
                             (unsigned int) (delta * 100 / interval_us));
         }
     }
 
     all_threads_us = used;
-
-    if (print)
-    {
-        snprintf(line + len, sizeof(line) - len, " | listed total %u%%\n",
-                 (unsigned int) (used * 100 / interval_us));
-        Perf_Printf("%s", line);
-    }
 }
 
+// "12.3": microseconds as milliseconds with one decimal.
+#define MS(us) (unsigned int) ((us) / 1000), (unsigned int) ((us) / 100 % 10)
+
+// One report: three lines.
+//   [perf] <interval> <fps> | frame <cost> ms (main, other threads, GPU wait)
+//          -> fps possible | slowest frame | CPU idle | largest free block
+//   [perf]  ms avg/max: <section> <avg>/<max> ...  (sections used; "wad"
+//          also gives calls and KiB)
+//   [perf]  threads: <name> <cpu%> ...
 static void Report(SceUInt64 now)
 {
     SceUInt64 interval = now - report_start_us;
-    int i;
+    SceUInt64 gpu_us, cost_us = 0, other_us;
+    char line[768];
+    int len, i;
+
+    ReportThreads(interval, 1);
+
+    gpu_us = sections[PERF_GPUWAIT].total_us;
+    other_us = all_threads_us - main_thread_us;
+    if (frames > 0)
+    {
+        cost_us = (all_threads_us + gpu_us) / frames;
+    }
 
     batching = 1;
 
-    Perf_Printf("[perf] ---- %u.%u s: %u frames = %u.%u fps, "
-                "largest free block %u KiB\n",
+    Perf_Printf("[perf] %u.%us %u.%u fps | frame %u.%u ms (main %u.%u, other "
+                "%u.%u, gpu %u.%u) -> ~%u fps | slowest %u ms | idle %u%% | "
+                "free %u KiB\n",
                 (unsigned int) (interval / 1000000),
                 (unsigned int) (interval / 100000 % 10),
-                frames,
                 (unsigned int) (frames * 1000000ULL / interval),
                 (unsigned int) (frames * 10000000ULL / interval % 10),
+                MS(cost_us),
+                MS(frames ? main_thread_us / frames : 0),
+                MS(frames ? other_us / frames : 0),
+                MS(frames ? gpu_us / frames : 0),
+                cost_us > 0 ? (unsigned int) (1000000ULL / cost_us) : 0,
+                (unsigned int) (max_frame_us / 1000),
+                idle_percent,
                 (unsigned int) (PSP_LargestFreeBlock() / 1024));
+
+    len = snprintf(line, sizeof(line), "[perf]  ms avg/max:");
 
     for (i = 0; i < PERF_COUNT; ++i)
     {
         perf_section_t *s = &sections[i];
 
-        if (s->calls == 0)
+        if (s->calls > 0 && len < (int) sizeof(line) - 64)
         {
-            s->last_total_us = 0;
-            continue;
+            if (i == PERF_WADREAD)
+            {
+                len += snprintf(line + len, sizeof(line) - len,
+                                " %s %ux %uK", s->name, s->calls,
+                                (unsigned int) (s->bytes / 1024));
+            }
+            else
+            {
+                len += snprintf(line + len, sizeof(line) - len, " %s", s->name);
+            }
+            len += snprintf(line + len, sizeof(line) - len, " %u.%u/%u.%u",
+                            MS(s->total_us / s->calls), MS(s->max_us));
         }
-
-        Perf_Printf("[perf]  %-24s %5u calls  avg %6u us  max %7u us  "
-                    "%3u%% of time",
-                    s->name, s->calls,
-                    (unsigned int) (s->total_us / s->calls),
-                    (unsigned int) s->max_us,
-                    (unsigned int) (s->total_us * 100 / interval));
-        if (s->bytes)
-        {
-            Perf_Printf("  %u KiB", (unsigned int) (s->bytes / 1024));
-        }
-        Perf_Printf("\n");
 
         s->last_total_us = s->total_us;
         s->total_us = 0;
@@ -330,38 +357,77 @@ static void Report(SceUInt64 now)
         s->bytes = 0;
     }
 
-    ReportThreads(interval, 1);
+    Perf_Printf("%s\n[perf]  threads:%s\n", line, threads_line);
 
-    // Frame budget. Doom runs 35 game tics per second and chocolate-doom
-    // draws one frame per tic, so 35 fps is the cap today. "Cost" is the CPU
-    // time of all threads per frame plus the time the main thread sleeps
-    // waiting for the GPU; the frame rate it allows is what we could reach
-    // without the cap. 60 fps needs a cost under 16.7 ms.
-    if (frames > 0)
-    {
-        SceUInt64 gpu_us = sections[PERF_GPUWAIT].last_total_us;
-        SceUInt64 cost_us = (all_threads_us + gpu_us) / frames;
-
-        Perf_Printf("[perf]  frame budget: main thread %u.%u ms + other "
-                    "threads %u.%u ms + GPU wait %u.%u ms = %u.%u ms per "
-                    "frame -> ~%u fps possible; slowest frame %u ms\n",
-                    (unsigned int) (main_thread_us / frames / 1000),
-                    (unsigned int) (main_thread_us / frames / 100 % 10),
-                    (unsigned int) ((all_threads_us - main_thread_us)
-                                    / frames / 1000),
-                    (unsigned int) ((all_threads_us - main_thread_us)
-                                    / frames / 100 % 10),
-                    (unsigned int) (gpu_us / frames / 1000),
-                    (unsigned int) (gpu_us / frames / 100 % 10),
-                    (unsigned int) (cost_us / 1000),
-                    (unsigned int) (cost_us / 100 % 10),
-                    cost_us > 0 ? (unsigned int) (1000000ULL / cost_us) : 0,
-                    (unsigned int) (max_frame_us / 1000));
-    }
     max_frame_us = 0;
 
     batching = 0;
     Flush();
+}
+
+// One frame of writes in the renderer's patterns: columns (walls, sprites:
+// down each column, stride 480) and rows (floor/ceiling spans), each pixel
+// a table lookup like the colormap.
+unsigned char perf_bench_table[256];    // global: not folded to constants
+
+static unsigned int BenchFill(unsigned char *dst, int columns)
+{
+    unsigned char *table = perf_bench_table;
+    SceUInt64 t0 = Now();
+    int x, y;
+
+    if (columns)
+    {
+        for (x = 0; x < 480; ++x)
+        {
+            unsigned char *d = dst + x;
+
+            for (y = 0; y < 272; ++y, d += 480)
+            {
+                *d = table[(x + y) & 255];
+            }
+        }
+    }
+    else
+    {
+        for (y = 0; y < 272; ++y)
+        {
+            unsigned char *d = dst + y * 480;
+
+            for (x = 0; x < 480; ++x)
+            {
+                d[x] = table[(x + y) & 255];
+            }
+        }
+    }
+
+    return (unsigned int) (Now() - t0);
+}
+
+void Perf_BenchTargets(unsigned char *vram)
+{
+    unsigned char *ram = memalign(64, 480 * 272);
+    unsigned int ram_cols, ram_rows, vram_cols, vram_rows, wb;
+    SceUInt64 t0;
+
+    if (ram == NULL)
+    {
+        return;
+    }
+
+    BenchFill(ram, 1);          // warm up (TLB, first touch)
+    ram_cols = BenchFill(ram, 1);
+    ram_rows = BenchFill(ram, 0);
+    t0 = Now();
+    sceKernelDcacheWritebackRange(ram, 480 * 272);
+    wb = (unsigned int) (Now() - t0);
+    vram_cols = BenchFill(vram, 1);
+    vram_rows = BenchFill(vram, 0);
+    free(ram);
+
+    Perf_Printf("[perf] 480x272 write test (us): main RAM columns %u, rows %u, "
+                "writeback %u; VRAM uncached columns %u, rows %u\n",
+                ram_cols, ram_rows, wb, vram_cols, vram_rows);
 }
 
 void Perf_Frame(void)

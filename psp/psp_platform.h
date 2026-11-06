@@ -23,6 +23,13 @@ void PSP_Trace(const char *step);
 // Show a fatal error on screen and wait for a button press.
 void PSP_ShowError(const char *msg);
 
+// SDL_GetTicks() value minus the time spent suspended (frozen while
+// suspended), so the game doesn't race to catch up after a resume.
+unsigned int PSP_AdjustTicks(unsigned int ticks);
+
+// Number of resumes from suspend so far.
+unsigned int PSP_ResumeCount(void);
+
 // Size in bytes of the largest block malloc() can currently return.
 size_t PSP_LargestFreeBlock(void);
 

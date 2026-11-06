@@ -60,7 +60,27 @@ static SceInt32 handle = -1;
 static int mp3_rate;
 static int mp3_channels;
 static char cur_path[256];
+static int cur_loop;
 static unsigned int frames_decoded, frames_played;
+
+// Suspend/resume (power callback, psp_platform.c). The thread closes the
+// song when asked and acknowledges; after resume it reopens the song at
+// the frame it had reached.
+static volatile int suspend_req, suspend_ack;
+static int resume_song;             // a song was playing when suspended
+static char resume_path[256];
+static int resume_loop;
+static unsigned int resume_frame;   // frames decoded when suspended
+static int resume_total;            // frames in the song (sceMp3GetFrameNum)
+
+// Stream bounds of the open song (after ID3 tags), and its length in
+// frames, taken when it was opened from the beginning.
+static int stream_start, stream_end;
+static int song_frames;
+
+// Resumed mid-song: the stream starts mid-file, so it plays once and the
+// song then restarts from its beginning, looping as requested.
+static int tail_then_loop;
 
 // The output channel, kept between songs.
 typedef enum { CH_NONE, CH_NORMAL, CH_SRC } channel_type_t;
@@ -85,6 +105,86 @@ static int ID3v2Size(SceUID f)
     return 10 + ((h[6] & 0x7F) << 21 | (h[7] & 0x7F) << 14
                  | (h[8] & 0x7F) << 7 | (h[9] & 0x7F))
               + ((h[5] & 0x10) ? 10 : 0);
+}
+
+// Length in bytes of the MPEG audio Layer III frame whose 4-byte header is
+// h, or 0 if h isn't a valid one.
+static int FrameLength(const unsigned char *h)
+{
+    static const int br_v1[16] = { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128,
+                                   160, 192, 224, 256, 320, 0 };
+    static const int br_v2[16] = { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96,
+                                   112, 128, 144, 160, 0 };
+    static const int sr_v1[4] = { 44100, 48000, 32000, 0 };
+    int version, layer, br, sr, pad;
+
+    if (h[0] != 0xFF || (h[1] & 0xE0) != 0xE0)
+    {
+        return 0;
+    }
+
+    version = (h[1] >> 3) & 3;      // 3: MPEG-1, 2: MPEG-2, 0: MPEG-2.5
+    layer = (h[1] >> 1) & 3;        // 1: Layer III
+    if (version == 1 || layer != 1)
+    {
+        return 0;
+    }
+
+    br = (version == 3 ? br_v1 : br_v2)[h[2] >> 4];
+    sr = sr_v1[(h[2] >> 2) & 3];
+    pad = (h[2] >> 1) & 1;
+    if (br == 0 || sr == 0)
+    {
+        return 0;
+    }
+
+    if (version == 3)
+    {
+        return 144000 * br / sr + pad;
+    }
+    sr /= version == 2 ? 2 : 4;
+    return 72000 * br / sr + pad;
+}
+
+// The file offset of the first frame at or after pos (in [start, end)),
+// recognised by two headers in a row with the song's format; -1 if none
+// within 8 KB.
+static int FindFrame(SceUID f, int pos, int start, int end)
+{
+    unsigned char first[4];
+    static unsigned char buf[8192 + 4];
+    int got, i;
+
+    sceIoLseek32(f, start, PSP_SEEK_SET);
+    if (sceIoRead(f, first, 4) != 4 || FrameLength(first) == 0)
+    {
+        return -1;
+    }
+
+    sceIoLseek32(f, pos, PSP_SEEK_SET);
+    got = sceIoRead(f, buf, sizeof(buf));
+
+    for (i = 0; i + 4 <= got && pos + i < end; ++i)
+    {
+        int len = FrameLength(buf + i);
+
+        // Same version, layer and sample rate as the song's first frame.
+        if (len == 0 || (buf[i + 1] & 0xFE) != (first[1] & 0xFE)
+         || (buf[i + 2] & 0x0C) != (first[2] & 0x0C))
+        {
+            continue;
+        }
+
+        if (i + len + 2 <= got)
+        {
+            if (buf[i + len] == 0xFF && (buf[i + len + 1] & 0xE0) == 0xE0)
+            {
+                return pos + i;
+            }
+        }
+    }
+
+    return -1;
 }
 
 // Hand the decoder the file data it asks for. Returns bytes read, 0 at the
@@ -230,7 +330,11 @@ static void CloseStream(const char *reason)
     }
 }
 
-static int OpenStream(const char *path, int loop)
+// Open a song and start decoding. from_frame/total_frames > 0: start that
+// far into the song (by file position, approximate for VBR files), played
+// once; DecodeAndPlay then restarts it from the beginning if it loops.
+static int OpenStreamAt(const char *path, int loop, unsigned int from_frame,
+                        int total_frames)
 {
     SceMp3InitArg args;
     int size, start, end;
@@ -239,6 +343,7 @@ static int OpenStream(const char *path, int loop)
     PERF_BEGIN(PERF_MUSICOPEN); // PERF-LOG
 
     snprintf(cur_path, sizeof(cur_path), "%s", path);
+    cur_loop = loop;
     frames_decoded = 0;
     frames_played = 0;
 
@@ -260,6 +365,32 @@ static int OpenStream(const char *path, int loop)
         if (sceIoRead(fd, tag, 3) == 3 && memcmp(tag, "TAG", 3) == 0)
         {
             end = size - 128;
+        }
+    }
+
+    stream_start = start;
+    stream_end = end;
+    tail_then_loop = 0;
+
+    if (from_frame > 0 && total_frames > 0)
+    {
+        int pos = start + (int) ((long long) (end - start)
+                                 * (from_frame % total_frames) / total_frames);
+        int frame_pos = FindFrame(fd, pos, start, end);
+
+        if (frame_pos > start)
+        {
+            printf("MP3 music: continuing at byte %d (frame ~%u of %d)\n",
+                   frame_pos, from_frame % total_frames, total_frames);
+            start = frame_pos;
+            tail_then_loop = loop;
+            loop = 0;
+            frames_decoded = from_frame % total_frames;
+        }
+        else
+        {
+            printf("MP3 music: no frame found near byte %d, restarting the "
+                   "song\n", pos);
         }
     }
 
@@ -297,6 +428,12 @@ static int OpenStream(const char *path, int loop)
     // -1 loops forever, 0 plays once.
     sceMp3SetLoopNum(handle, loop ? -1 : 0);
 
+    // A stream opened mid-file doesn't know the whole song's length.
+    if (start == stream_start)
+    {
+        song_frames = sceMp3GetFrameNum(handle);
+    }
+
     mp3_rate = sceMp3GetSamplingRate(handle);
     mp3_channels = sceMp3GetMp3ChannelNum(handle);
     playing = 1;
@@ -308,6 +445,11 @@ static int OpenStream(const char *path, int loop)
 
     PERF_END(PERF_MUSICOPEN); // PERF-LOG
     return 1;
+}
+
+static int OpenStream(const char *path, int loop)
+{
+    return OpenStreamAt(path, loop, 0, 0);
 }
 
 // Decode one frame and play it. Returns 0 when the song has ended.
@@ -326,6 +468,16 @@ static int DecodeAndPlay(void)
 
     if (bytes == 0 || bytes == (int) MP3_END_OF_STREAM)
     {
+        if (tail_then_loop)
+        {
+            char path[sizeof(cur_path)];
+
+            // The resumed part has played: the song from the top, looping.
+            memcpy(path, cur_path, sizeof(path));
+            CloseStream("reached the end after resume, restarting");
+            return OpenStream(path, 1);
+        }
+
         CloseStream("ended");
         return 0;
     }
@@ -379,6 +531,59 @@ static int DecodeAndPlay(void)
     return 1;
 }
 
+// Before a suspend: remember the song, close it, release the channel and
+// the decoder's resources (the Media Engine is reset while suspended).
+static void SuspendMusic(void)
+{
+    resume_song = playing && handle >= 0;
+    if (resume_song)
+    {
+        snprintf(resume_path, sizeof(resume_path), "%s", cur_path);
+        resume_loop = tail_then_loop ? 1 : cur_loop;
+        resume_frame = frames_decoded;
+        resume_total = song_frames;
+    }
+
+    CloseStream("suspended");
+    ReleaseChannel();
+    sceMp3TermResource();
+}
+
+// After a resume: the decoder again, then the song where it was. The memory
+// stick may take a moment to come back, so the open is retried for ~5 s.
+static void ResumeMusic(void)
+{
+    int ret, tries;
+
+    ret = sceMp3InitResource();
+    printf("MP3 music: resumed (sceMp3InitResource 0x%08x)\n", ret);
+
+    if (!resume_song)
+    {
+        return;
+    }
+    resume_song = 0;
+
+    for (tries = 0; tries < 50 && !suspend_req; ++tries)
+    {
+        // sceMp3ResetPlayPositionByFrame after reopening made the decoder
+        // report the end of the stream at once (hardware test), so the
+        // stream itself starts at the right place in the file instead.
+        if (OpenStreamAt(resume_path, resume_loop, resume_frame,
+                         resume_total))
+        {
+            break;
+        }
+        sceKernelDelayThread(100 * 1000);
+    }
+
+    if (handle < 0)
+    {
+        printf("MP3 music: can't reopen %s after resume\n", resume_path);
+        return;
+    }
+}
+
 static int MusicThread(SceSize args, void *argp)
 {
     unsigned int seen = 0;
@@ -387,6 +592,23 @@ static int MusicThread(SceSize args, void *argp)
 
     while (!thread_quit)
     {
+        if (suspend_req)
+        {
+            if (!suspend_ack)
+            {
+                SuspendMusic();
+                suspend_ack = 1;
+            }
+            sceKernelDelayThread(10 * 1000);
+            continue;
+        }
+
+        if (suspend_ack)
+        {
+            suspend_ack = 0;
+            ResumeMusic();
+        }
+
         if (req_serial != seen)
         {
             sceKernelWaitSema(req_lock, 1, NULL);
@@ -415,6 +637,29 @@ static int MusicThread(SceSize args, void *argp)
     CloseStream("stopped");
     ReleaseChannel();
     return 0;
+}
+
+void PSPMp3_Suspend(void)
+{
+    int i;
+
+    if (!module_ok)
+    {
+        return;
+    }
+
+    suspend_req = 1;
+
+    // The thread checks between MP3 frames (~26 ms).
+    for (i = 0; i < 50 && !suspend_ack; ++i)
+    {
+        sceKernelDelayThread(10 * 1000);
+    }
+}
+
+void PSPMp3_Resume(void)
+{
+    suspend_req = 0;
 }
 
 static void PostRequest(const char *path, int play, int loop)

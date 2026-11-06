@@ -105,8 +105,12 @@ extern int joystick_turn_sensitivity;
 extern int joystick_move_sensitivity;
 extern int joystick_look_sensitivity;
 #ifdef __PSP__
-#define PSP_STICK_DEAD_ZONE_DEFAULT 15
+#define PSP_STICK_DEAD_ZONE_DEFAULT 20
 extern int psp_stick_dead_zone;
+// Aim (turn) curve strength in tenths, c = n/10 (1.0-4.0): turn speed =
+// deflection ^ (1 + 1.5 * (c - 1)) (g_game.c).
+#define PSP_STICK_CURVE_DEFAULT 22
+extern int psp_stick_curve;
 #endif
 
 void I_InitJoystick(void);

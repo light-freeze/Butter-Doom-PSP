@@ -428,12 +428,21 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
             // Cubic response curve allows for finer control when stick
             // deflection is small.
 #ifdef __PSP__
-            // A quarter linear plus three quarters cubic: pure cubic gave
-            // almost no turn for small nub movements. The menu's mouse
-            // sensitivity slider (0-9, default 5) scales the stick:
-            // x0.29 to x1.57, x1 at 5.
-            joyxmove = joyxmove / 4
-                     + FixedMul(FixedMul(joyxmove, joyxmove), joyxmove) / 4 * 3;
+            // Aim curve: deflection ^ exponent, with the Controls page's
+            // AIM CURVE c (psp_stick_curve / 10, 1.0-4.0) giving exponent
+            // 1 + 1.5 * (c - 1): 1.0 is linear, the default 2.2 gives 2.8,
+            // 4.0 gives 5.5 (the user asked for 50% more effect than c).
+            // The menu's mouse sensitivity slider (0-9, default 5) scales
+            // the stick: x0.29 to x1.57, x1 at 5.
+            {
+                float m = (joyxmove < 0 ? -joyxmove : joyxmove)
+                        / (float) FRACUNIT;
+                int curve = psp_stick_curve < 10 ? 10 : psp_stick_curve;
+
+                m = m > 1.0f ? 1.0f : m;
+                m = powf(m, 1.0f + 1.5f * (curve / 10.0f - 1.0f));
+                joyxmove = (joyxmove < 0 ? -1 : 1) * (int) (m * FRACUNIT);
+            }
             joyxmove = joyxmove * joystick_turn_sensitivity / 10;
             joyxmove = joyxmove * (mouseSensitivity + 2) / 7;
 #else

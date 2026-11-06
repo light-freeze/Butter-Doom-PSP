@@ -103,6 +103,10 @@ int psp_uncapped_fps = 1;
 // 480x272 under the 4:3 2D layer (needs psp_native_video). 0: the classic
 // 4:3 picture.
 int psp_widescreen = 1;
+// Native widescreen: 1 (default) renders the 3D view straight into its
+// VRAM texture (uncached writes, no per-frame copy); 0 renders into main
+// RAM and the GPU copies it each frame.
+int psp_render_vram = 1;
 int psp_render_native = 0;
 int rendwidth = SCREENWIDTH, rendheight = SCREENHEIGHT;
 pixel_t *I_RenderBuffer = NULL;
@@ -1595,7 +1599,16 @@ void I_InitGraphics(void)
         {
             // The 3D view gets its own full-resolution buffer, drawn by
             // the GPU under the 2D layer (see i_video.h).
-            I_RenderBuffer = memalign(64, MAXRENDERWIDTH * MAXRENDERHEIGHT);
+            PERF_BENCH_TARGETS(PSPVideo_VramRenderBuffer()); // PERF-LOG
+            if (psp_render_vram)
+            {
+                I_RenderBuffer = PSPVideo_VramRenderBuffer();
+            }
+            else
+            {
+                I_RenderBuffer = memalign(64,
+                                          MAXRENDERWIDTH * MAXRENDERHEIGHT);
+            }
             if (I_RenderBuffer == NULL)
             {
                 I_Error("I_InitGraphics: no memory for the render buffer");
@@ -1606,8 +1619,9 @@ void I_InitGraphics(void)
             psp_render_native = 1;
             PSPVideo_SetRenderLayer(I_RenderBuffer, rendwidth, rendheight,
                                     PSP_TRANSPARENT_INDEX);
-            printf("Video: native widescreen, 3D view rendered at %dx%d\n",
-                   rendwidth, rendheight);
+            printf("Video: native widescreen, 3D view rendered at %dx%d "
+                   "into %s\n", rendwidth, rendheight,
+                   psp_render_vram ? "VRAM" : "main RAM");
         }
 
         nomouse = true;
@@ -1708,6 +1722,7 @@ void I_BindVideoVariables(void)
     M_BindIntVariable("psp_native_video",          &psp_native_video);
     M_BindIntVariable("psp_uncapped_fps",          &psp_uncapped_fps);
     M_BindIntVariable("psp_widescreen",            &psp_widescreen);
+    M_BindIntVariable("psp_render_vram",           &psp_render_vram);
 #endif
     M_BindIntVariable("use_mouse",                 &usemouse);
     M_BindIntVariable("fullscreen",                &fullscreen);

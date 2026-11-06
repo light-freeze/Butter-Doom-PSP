@@ -77,6 +77,7 @@ static int initialized;
 static unsigned char *layer3d;      // NULL: classic mode
 static int layer3d_w, layer3d_h;
 static void *vram_tex3d;
+static int layer3d_in_vram;         // layer3d is vram_tex3d (uncached)
 static int transparent_index = -1;
 static int show3d;
 static int side_row = -1;           // 2D row the side fill starts at, -1: none
@@ -176,9 +177,19 @@ unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear)
     return frame;
 }
 
+unsigned char *PSPVideo_VramRenderBuffer(void)
+{
+    // 0x40000000: the uncached view of the same memory. CPU writes go
+    // straight out (no cache line fetched per pixel, nothing to write back)
+    // and the GPU sees them without a copy.
+    return (unsigned char *) ((unsigned int) sceGeEdramGetAddr()
+                              + TEX3D_OFFSET) + 0x40000000;
+}
+
 void PSPVideo_SetRenderLayer(unsigned char *buf, int w, int h,
                              int transparent)
 {
+    layer3d_in_vram = buf == PSPVideo_VramRenderBuffer();
     layer3d = buf;
     layer3d_w = w;
     layer3d_h = h;
@@ -433,7 +444,7 @@ void PSPVideo_Present(void)
     {
         sceKernelDcacheWritebackRange(clut2d, sizeof(clut2d));
         sceKernelDcacheWritebackRange(side_flat, sizeof(side_flat));
-        if (show3d)
+        if (show3d && !layer3d_in_vram)
         {
             sceKernelDcacheWritebackRange(layer3d, layer3d_w * layer3d_h);
         }
@@ -477,7 +488,7 @@ void PSPVideo_Present(void)
     // Copy the frames into VRAM as 16-bit "pixels" (same bytes, half width).
     sceGuCopyImage(GU_PSM_4444, 0, 0, FRAME_W / 2, FRAME_H, FRAME_W / 2,
                    frame, 0, 0, FRAME_W / 2, vram_tex);
-    if (native && show3d)
+    if (native && show3d && !layer3d_in_vram)
     {
         sceGuCopyImage(GU_PSM_4444, 0, 0, layer3d_w / 2, layer3d_h,
                        layer3d_w / 2, layer3d, 0, 0, layer3d_w / 2,

@@ -102,10 +102,56 @@ int			dccount;
 //  will always have constant z depth.
 // Thus a special case loop for very fast rendering can
 //  be used. It has also been used with Wolfenstein 3D.
-// 
-void R_DrawColumn (void) 
-{ 
-    int			count; 
+//
+#ifdef __PSP__
+// Same pixels as the original below. The texture, colormap and row stride
+// are held in locals: every pixel is a byte store, which may alias any
+// global, so the original reloaded dc_source, dc_colormap and rendwidth
+// for each pixel. Two pixels per iteration let the loads overlap.
+void R_DrawColumn (void)
+{
+    int count = dc_yh - dc_yl + 1;
+    const byte *source = dc_source;
+    const lighttable_t *colormap = dc_colormap;
+    int stride = RENDERWIDTH;
+    pixel_t *dest;
+    fixed_t frac, fracstep;
+
+    if (count <= 0)
+	return;
+
+#ifdef RANGECHECK
+    if ((unsigned)dc_x >= RENDERWIDTH
+	|| dc_yl < 0
+	|| dc_yh >= RENDERHEIGHT)
+	I_Error ("R_DrawColumn: %i to %i at %i", dc_yl, dc_yh, dc_x);
+#endif
+
+    dest = ylookup[dc_yl] + columnofs[dc_x];
+    fracstep = dc_iscale;
+    frac = dc_texturemid + (dc_yl-centery)*fracstep;
+
+    while (count >= 2)
+    {
+	pixel_t a = colormap[source[(frac>>FRACBITS)&127]];
+	pixel_t b = colormap[source[((frac+fracstep)>>FRACBITS)&127]];
+
+	dest[0] = a;
+	dest[stride] = b;
+	dest += stride * 2;
+	frac += fracstep * 2;
+	count -= 2;
+    }
+
+    if (count)
+	*dest = colormap[source[(frac>>FRACBITS)&127]];
+}
+
+#else
+
+void R_DrawColumn (void)
+{
+    int			count;
     pixel_t*		dest;
     fixed_t		frac;
     fixed_t		fracstep;	 
@@ -142,11 +188,12 @@ void R_DrawColumn (void)
 	//  using a lighting/special effects LUT.
 	*dest = dc_colormap[dc_source[(frac>>FRACBITS)&127]];
 	
-	dest += RENDERWIDTH; 
+	dest += RENDERWIDTH;
 	frac += fracstep;
-	
-    } while (count--); 
-} 
+
+    } while (count--);
+}
+#endif
 
 
 
@@ -583,8 +630,57 @@ int			dscount;
 
 //
 // Draws the actual span.
-void R_DrawSpan (void) 
-{ 
+#ifdef __PSP__
+// Same pixels as the original below, with the flat and colormap in locals
+// (see R_DrawColumn) and two pixels per iteration.
+void R_DrawSpan (void)
+{
+    unsigned int position, step;
+    const byte *source = ds_source;
+    const lighttable_t *colormap = ds_colormap;
+    pixel_t *dest;
+    int count;
+
+#ifdef RANGECHECK
+    if (ds_x2 < ds_x1
+	|| ds_x1<0
+	|| ds_x2>=RENDERWIDTH
+	|| (unsigned)ds_y>RENDERHEIGHT)
+    {
+	I_Error( "R_DrawSpan: %i to %i at %i",
+		 ds_x1,ds_x2,ds_y);
+    }
+#endif
+
+    position = ((ds_xfrac << 10) & 0xffff0000)
+             | ((ds_yfrac >> 6)  & 0x0000ffff);
+    step = ((ds_xstep << 10) & 0xffff0000)
+         | ((ds_ystep >> 6)  & 0x0000ffff);
+
+    dest = ylookup[ds_y] + columnofs[ds_x1];
+    count = ds_x2 - ds_x1 + 1;
+
+    while (count >= 2)
+    {
+	unsigned int p2 = position + step;
+	pixel_t a = colormap[source[((position >> 4) & 0x0fc0)
+	                            | (position >> 26)]];
+	pixel_t b = colormap[source[((p2 >> 4) & 0x0fc0) | (p2 >> 26)]];
+
+	dest[0] = a;
+	dest[1] = b;
+	dest += 2;
+	position = p2 + step;
+	count -= 2;
+    }
+
+    if (count > 0)
+	*dest = colormap[source[((position >> 4) & 0x0fc0)
+	                        | (position >> 26)]];
+}
+#else
+void R_DrawSpan (void)
+{
     unsigned int position, step;
     pixel_t *dest;
     int count;
@@ -633,6 +729,7 @@ void R_DrawSpan (void)
 
     } while (count--);
 }
+#endif
 
 
 

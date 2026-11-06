@@ -22,6 +22,9 @@ typedef enum
     PERF_TIC,         // game logic (G_Ticker), per tic
     PERF_DISPLAY,     // D_Display: all drawing into the 8-bit frame
     PERF_RENDER,      // R_RenderPlayerView: the 3D view (part of DISPLAY)
+    PERF_R_BSP,       //   BSP walk + walls (R_RenderBSPNode, part of RENDER)
+    PERF_R_PLANES,    //   floors and ceilings (R_DrawPlanes)
+    PERF_R_MASKED,    //   sprites, weapon, masked walls (R_DrawMasked)
     PERF_SOUNDS,      // S_UpdateSounds
     PERF_EVENTS,      // I_StartTic: SDL event and gamepad polling
     PERF_BLIT,        // frame upload: SDL 8->32 blit, or native cache writeback
@@ -44,6 +47,10 @@ void Perf_Stamp(const char *step);
 void Perf_Frame(void);
 void Perf_Printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 unsigned int Perf_NowMs(void);
+// Logs how long a 480x272 frame of wall-like column writes and floor-like
+// row writes takes into cached main RAM (plus writeback) and into the
+// uncached VRAM at vram (overwritten).
+void Perf_BenchTargets(unsigned char *vram);
 
 #define PERF_INIT()              Perf_Init()
 #define PERF_BEGIN(id)           Perf_Begin(id)
@@ -52,6 +59,7 @@ unsigned int Perf_NowMs(void);
 #define PERF_STAMP(step)         Perf_Stamp(step)
 #define PERF_FRAME()             Perf_Frame()
 #define PERF_PRINTF(...)         Perf_Printf(__VA_ARGS__)
+#define PERF_BENCH_TARGETS(vram) Perf_BenchTargets(vram)
 
 #else
 
@@ -62,6 +70,7 @@ unsigned int Perf_NowMs(void);
 #define PERF_STAMP(step)
 #define PERF_FRAME()
 #define PERF_PRINTF(...)
+#define PERF_BENCH_TARGETS(vram)
 
 #endif // DOOMPSP_PERF
 

@@ -816,6 +816,13 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_widescreen),
 
     //!
+    // Native widescreen only. 1 (the default): the 3D view is rendered
+    // straight into video memory. 0: into main memory, copied each frame.
+    //
+
+    CONFIG_VARIABLE_INT(psp_render_vram),
+
+    //!
     // Version of the default PSP button layout last applied (see
     // i_joystick.c). Lower values get the current defaults once.
     //
@@ -823,12 +830,21 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_controls_version),
 
     //!
-    // Analog nub dead zone, percent of full deflection (default 15; slider on
-    // Options > Controls, 0-30 in steps of 3).
+    // Analog nub dead zone, percent of full deflection (default 20; slider on
+    // Options > Controls, 0-40).
     // The joystick_*_dead_zone values don't apply to the nub.
     //
 
     CONFIG_VARIABLE_INT(psp_stick_dead_zone),
+
+    //!
+    // Aim curve for turning with the nub, c = psp_stick_curve / 10 (10 =
+    // linear, default 22, up to 40; slider on Options > Controls): turn
+    // speed = deflection to the power 1 + 1.5 * (c - 1). Higher values give
+    // finer control near the centre.
+    //
+
+    CONFIG_VARIABLE_INT(psp_stick_curve),
 
     //!
     // If non-zero (the default), always run; holding the run button walks.
