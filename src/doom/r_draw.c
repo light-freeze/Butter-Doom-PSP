@@ -632,7 +632,16 @@ int			dscount;
 // Draws the actual span.
 #ifdef __PSP__
 // Same pixels as the original below, with the flat and colormap in locals
-// (see R_DrawColumn) and two pixels per iteration.
+// (see R_DrawColumn). Four pixels go out in one 32-bit store: the 3D view
+// is written to uncached VRAM, where each store costs ~10 CPU cycles
+// whatever its size (startup write test), so this quarters the cost of the
+// stores. Bytes before the first 4-byte boundary and after the last are
+// stored singly.
+typedef unsigned int __attribute__((may_alias)) span_word_t;
+
+#define SPAN_PIXEL(p) \
+    colormap[source[(((p) >> 4) & 0x0fc0) | ((p) >> 26)]]
+
 void R_DrawSpan (void)
 {
     unsigned int position, step;
@@ -660,23 +669,38 @@ void R_DrawSpan (void)
     dest = ylookup[ds_y] + columnofs[ds_x1];
     count = ds_x2 - ds_x1 + 1;
 
-    while (count >= 2)
+    while (count > 0 && ((unsigned int) dest & 3) != 0)
     {
-	unsigned int p2 = position + step;
-	pixel_t a = colormap[source[((position >> 4) & 0x0fc0)
-	                            | (position >> 26)]];
-	pixel_t b = colormap[source[((p2 >> 4) & 0x0fc0) | (p2 >> 26)]];
-
-	dest[0] = a;
-	dest[1] = b;
-	dest += 2;
-	position = p2 + step;
-	count -= 2;
+	*dest++ = SPAN_PIXEL(position);
+	position += step;
+	--count;
     }
 
-    if (count > 0)
-	*dest = colormap[source[((position >> 4) & 0x0fc0)
-	                        | (position >> 26)]];
+    while (count >= 4)
+    {
+	unsigned int a, b, c, d;
+
+	a = SPAN_PIXEL(position);
+	position += step;
+	b = SPAN_PIXEL(position);
+	position += step;
+	c = SPAN_PIXEL(position);
+	position += step;
+	d = SPAN_PIXEL(position);
+	position += step;
+
+	// Little-endian: the leftmost pixel is the lowest byte.
+	*(span_word_t *) dest = a | (b << 8) | (c << 16) | (d << 24);
+	dest += 4;
+	count -= 4;
+    }
+
+    while (count > 0)
+    {
+	*dest++ = SPAN_PIXEL(position);
+	position += step;
+	--count;
+    }
 }
 #else
 void R_DrawSpan (void)

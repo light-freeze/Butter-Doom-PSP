@@ -24,6 +24,7 @@ typedef enum
     PERF_RENDER,      // R_RenderPlayerView: the 3D view (part of DISPLAY)
     PERF_R_BSP,       //   BSP walk + walls (R_RenderBSPNode, part of RENDER)
     PERF_R_PLANES,    //   floors and ceilings (R_DrawPlanes)
+    PERF_R_SKY,       //     the sky (part of R_PLANES)
     PERF_R_MASKED,    //   sprites, weapon, masked walls (R_DrawMasked)
     PERF_SOUNDS,      // S_UpdateSounds
     PERF_EVENTS,      // I_StartTic: SDL event and gamepad polling

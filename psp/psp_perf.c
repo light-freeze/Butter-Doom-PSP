@@ -41,6 +41,7 @@ static perf_section_t sections[PERF_COUNT] = {
     [PERF_RENDER]    = { "3d" },        // the 3D view (in display)
     [PERF_R_BSP]     = { "walls" },     //   BSP walk + walls (in 3d)
     [PERF_R_PLANES]  = { "planes" },    //   floors/ceilings (in 3d)
+    [PERF_R_SKY]     = { "sky" },       //     sky (in planes)
     [PERF_R_MASKED]  = { "sprites" },   //   sprites/weapon/masked (in 3d)
     [PERF_SOUNDS]    = { "sounds" },    // S_UpdateSounds
     [PERF_EVENTS]    = { "input" },
@@ -346,8 +347,13 @@ static void Report(SceUInt64 now)
             {
                 len += snprintf(line + len, sizeof(line) - len, " %s", s->name);
             }
+            // The sky is timed per sky plane: show its total per frame
+            // (and the slowest single plane).
             len += snprintf(line + len, sizeof(line) - len, " %u.%u/%u.%u",
-                            MS(s->total_us / s->calls), MS(s->max_us));
+                            MS(i == PERF_R_SKY && frames > 0
+                                   ? s->total_us / frames
+                                   : s->total_us / s->calls),
+                            MS(s->max_us));
         }
 
         s->last_total_us = s->total_us;

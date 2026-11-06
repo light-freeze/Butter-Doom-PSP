@@ -31,6 +31,7 @@
 
 #include "r_local.h"
 #include "r_sky.h"
+#include "psp_perf.h" // PERF-LOG
 
 
 
@@ -363,6 +364,110 @@ R_MakeSpans
 
 
 
+#ifdef __PSP__
+//
+// The sky, drawn row by row instead of column by column (same pixels as
+// R_DrawColumn would give). The 3D view is in uncached VRAM, where every
+// store costs ~10 CPU cycles whatever its size, so rows let four pixels go
+// out in one 32-bit store. Every column of a row uses the same texel row,
+// so the texture is read across columns; strips of SKY_STRIP columns keep
+// those columns (128 bytes each) in the data cache.
+//
+#define SKY_STRIP 32
+
+extern pixel_t *ylookup[];          // r_draw.c
+extern int columnofs[];
+
+typedef unsigned int __attribute__((may_alias)) sky_word_t;
+
+static void R_DrawSkyPlane(visplane_t *pl)
+{
+    const byte *cols[SKY_STRIP];
+    int tops[SKY_STRIP], bottoms[SKY_STRIP];
+    const lighttable_t *colormap = colormaps;   // sky is always full bright
+    fixed_t iscale = pspriteyiscale;
+    fixed_t texturemid = skytexturemid;
+    int xs;
+
+#define SKY_IN(i)   (y >= tops[i] && y <= bottoms[i])
+#define SKY_PIX(i)  colormap[cols[i][r]]
+#define SKY_PUT(i)  if (SKY_IN(i)) dest[i] = SKY_PIX(i)
+
+    for (xs = pl->minx; xs <= pl->maxx; xs += SKY_STRIP)
+    {
+        int n = pl->maxx - xs + 1;
+        int ymin = RENDERHEIGHT, ymax = -1;
+        int i, y;
+
+        if (n > SKY_STRIP)
+        {
+            n = SKY_STRIP;
+        }
+
+        for (i = 0; i < n; ++i)
+        {
+            int x = xs + i;
+            int t = pl->top[x], b = pl->bottom[x];
+
+            if (t <= b)
+            {
+                tops[i] = t;
+                bottoms[i] = b;
+                cols[i] = R_GetColumn(skytexture,
+                    (viewangle + xtoviewangle[x]) >> ANGLETOSKYSHIFT);
+                ymin = t < ymin ? t : ymin;
+                ymax = b > ymax ? b : ymax;
+            }
+            else
+            {
+                tops[i] = 1;        // empty column: never inside
+                bottoms[i] = 0;
+                cols[i] = NULL;
+            }
+        }
+
+        for (y = ymin; y <= ymax; ++y)
+        {
+            int r = ((texturemid + (y - centery) * iscale) >> FRACBITS) & 127;
+            pixel_t *dest = ylookup[y] + columnofs[xs];
+
+            i = 0;
+            while (i < n && ((unsigned int) (dest + i) & 3) != 0)
+            {
+                SKY_PUT(i);
+                ++i;
+            }
+
+            for (; i + 4 <= n; i += 4)
+            {
+                if (SKY_IN(i) && SKY_IN(i + 1) && SKY_IN(i + 2) && SKY_IN(i + 3))
+                {
+                    *(sky_word_t *) (dest + i) =
+                        SKY_PIX(i) | (SKY_PIX(i + 1) << 8)
+                      | (SKY_PIX(i + 2) << 16) | (SKY_PIX(i + 3) << 24);
+                }
+                else
+                {
+                    SKY_PUT(i);
+                    SKY_PUT(i + 1);
+                    SKY_PUT(i + 2);
+                    SKY_PUT(i + 3);
+                }
+            }
+
+            for (; i < n; ++i)
+            {
+                SKY_PUT(i);
+            }
+        }
+    }
+
+#undef SKY_IN
+#undef SKY_PIX
+#undef SKY_PUT
+}
+#endif
+
 //
 // R_DrawPlanes
 // At the end of each frame.
@@ -400,6 +505,14 @@ void R_DrawPlanes (void)
 	if (pl->picnum == skyflatnum)
 	{
 #ifdef __PSP__
+	    // Full detail: row-wise sky (low detail keeps its column drawer).
+	    if (detailshift == 0)
+	    {
+		PERF_BEGIN(PERF_R_SKY); // PERF-LOG
+		R_DrawSkyPlane(pl);
+		PERF_END(PERF_R_SKY); // PERF-LOG
+		continue;
+	    }
 	    dc_iscale = pspriteyiscale;
 #else
 	    dc_iscale = pspriteiscale>>detailshift;
