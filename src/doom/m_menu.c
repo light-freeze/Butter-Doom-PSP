@@ -62,7 +62,13 @@
 #include "m_menu.h"
 
 #ifdef __PSP__
+#include "i_joystick.h"
 #include "i_video.h"
+#include "m_config.h"
+
+// Options > Controls is drawn this many pixels below its row, so it
+// doesn't crowd the entry above (its text is taller than the others).
+#define PSP_CONTROLS_ENTRY_DROP 3
 
 // Native widescreen ignores the screen size, so the Options menu drops
 // "Screen Size" and its slider row (M_Init, M_DrawOptions).
@@ -197,6 +203,11 @@ static void M_MusicVol(int choice);
 static void M_ChangeDetail(int choice);
 static void M_SizeDisplay(int choice);
 static void M_Sound(int choice);
+#ifdef __PSP__
+static void M_PSPControls(int choice);
+static boolean M_PSPControlsResponder(event_t *ev);
+static void M_PSPWriteTextScaled(int x, int y, const char *string, int scale);
+#endif
 
 static void M_FinishReadThis(int choice);
 static void M_LoadSelect(int choice);
@@ -340,6 +351,9 @@ enum
     mousesens,
     option_empty2,
     soundvol,
+#ifdef __PSP__
+    psp_controls,
+#endif
     opt_end
 } options_e;
 
@@ -353,6 +367,9 @@ menuitem_t OptionsMenu[]=
     {2,"M_MSENS",	M_ChangeSensitivity,'m'},
     {-1,"",0,'\0'},
     {1,"M_SVOL",	M_Sound,'s'}
+#ifdef __PSP__
+    ,{1,"",	M_PSPControls,'c'}   // drawn as text in M_DrawOptions
+#endif
 };
 
 menu_t  OptionsDef =
@@ -981,6 +998,14 @@ void M_DrawOptions(void)
                                       PU_CACHE));
 
 #ifdef __PSP__
+    // "Controls" has no graphic in the IWAD: the HUD font at 2x.
+    M_PSPWriteTextScaled(OptionsDef.x,
+                         OptionsDef.y + LINEHEIGHT * (psp_controls
+                                                      - (psp_no_screensize ? 2 : 0))
+                         + 1 + PSP_CONTROLS_ENTRY_DROP, "CONTROLS", 2);
+#endif
+
+#ifdef __PSP__
     if (psp_no_screensize)
     {
 	// Two rows up: Screen Size and its slider are gone.
@@ -996,6 +1021,424 @@ void M_DrawOptions(void)
     M_DrawThermo(OptionsDef.x,OptionsDef.y+LINEHEIGHT*(scrnsize+1),
 		 9,screenSize);
 }
+
+#ifdef __PSP__
+//
+// Larger text for PSP menu entries: the IWAD has no big font (menu items
+// are pictures of whole words), so the HUD font is drawn scaled up, each
+// pixel as a scale x scale block (whole pixels, nothing blurred).
+//
+
+static void M_PSPDrawPatchScaled(int x, int y, patch_t *patch, int scale)
+{
+    int col, w = SHORT(patch->width);
+
+    x -= SHORT(patch->leftoffset) * scale;
+    y -= SHORT(patch->topoffset) * scale;
+
+    for (col = 0; col < w; ++col)
+    {
+        column_t *column =
+            (column_t *) ((byte *) patch + LONG(patch->columnofs[col]));
+
+        while (column->topdelta != 0xff)
+        {
+            byte *source = (byte *) column + 3;
+            int i, bx, by;
+
+            for (i = 0; i < column->length; ++i)
+            {
+                int px = x + col * scale;
+                int py = y + (column->topdelta + i) * scale;
+
+                for (by = py; by < py + scale; ++by)
+                {
+                    if (by < 0 || by >= SCREENHEIGHT)
+                    {
+                        continue;
+                    }
+                    for (bx = px; bx < px + scale; ++bx)
+                    {
+                        if (bx >= 0 && bx < SCREENWIDTH)
+                        {
+                            I_VideoBuffer[by * SCREENWIDTH + bx] = source[i];
+                        }
+                    }
+                }
+            }
+
+            column = (column_t *) ((byte *) column + column->length + 4);
+        }
+    }
+}
+
+static void M_PSPWriteTextScaled(int x, int y, const char *string, int scale)
+{
+    const char *ch;
+    int cx = x;
+
+    for (ch = string; *ch != '\0'; ++ch)
+    {
+        int c = toupper(*ch) - HU_FONTSTART;
+
+        if (c < 0 || c >= HU_FONTSIZE)
+        {
+            cx += 4 * scale;    // same space width as M_WriteText
+            continue;
+        }
+
+        M_PSPDrawPatchScaled(cx, y, hu_font[c], scale);
+        cx += SHORT(hu_font[c]->width) * scale;
+    }
+}
+
+// An 11x6 triangle pointing up or down, centred on cx, in the HUD font's red.
+static void M_PSPDrawArrow(int cx, int y, boolean up)
+{
+    int row, x;
+
+    for (row = 0; row < 6; ++row)
+    {
+        int half = up ? row : 5 - row;
+
+        for (x = cx - half; x <= cx + half; ++x)
+        {
+            I_VideoBuffer[(y + row) * SCREENWIDTH + x] = 176;
+        }
+    }
+}
+#endif
+
+#ifdef __PSP__
+//
+// Options > Controls: rebind the PSP buttons. Bindings are
+// SDL_GameControllerButton numbers (see m_controls.c). Menu navigation
+// itself is fixed (Cross confirms, Circle goes back, Start opens/closes),
+// so a bad binding can't lock the player out.
+//
+
+typedef struct
+{
+    const char *label;
+    int *binding;
+} psp_control_t;
+
+static psp_control_t psp_control_list[] =
+{
+    { "FIRE",           &joybfire },
+    { "USE",            &joybuse },
+    { "STRAFE LEFT",    &joybstrafeleft },
+    { "STRAFE RIGHT",   &joybstraferight },
+    { "NEXT WEAPON",    &joybnextweapon },
+    { "PREV WEAPON",    &joybprevweapon },
+    { "RUN (HOLD)",     &joybspeed },
+    { "STRAFE (HOLD)",  &joybstrafe },
+    { "AUTOMAP",        &joybautomap },
+};
+
+#define NUM_PSP_CONTROLS ((int) arrlen(psp_control_list))
+
+// Start opens the menu and cancels a rebind; it can't be assigned.
+#define PSP_BUTTON_START 6
+
+static void M_PSPControlsSelect(int choice);
+static void M_DrawPSPControls(void);
+
+#define PSP_CONTROLS_TOP     38     // y of the first visible row
+
+static void M_PSPDeadZone(int choice);
+
+// Stick dead zone slider: 0-30% in steps of 3 (11 positions).
+#define PSP_DEAD_ZONE_STEP  3
+#define PSP_DEAD_ZONE_MAX   30
+
+// One row per control, then "Always run", the stick dead zone slider and
+// "Reset to defaults".
+static menuitem_t PSPControlsMenu[] =
+{
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},        // NUM_PSP_CONTROLS: always run
+    {2, "", M_PSPDeadZone, 0},              // NUM_PSP_CONTROLS + 1
+    {1, "", M_PSPControlsSelect, 0},
+};
+
+static menu_t PSPControlsDef =
+{
+    arrlen(PSPControlsMenu),
+    &OptionsDef,
+    PSPControlsMenu,
+    M_DrawPSPControls,
+    70, PSP_CONTROLS_TOP,
+    0
+};
+
+typedef enum
+{
+    PSP_BIND_IDLE,
+    PSP_BIND_WAIT_RELEASE,          // the Cross that chose the row
+    PSP_BIND_CAPTURE,               // the next button pressed is bound
+    PSP_BIND_WAIT_RELEASE_DONE,     // ...and must not reach the menu
+} psp_bind_state_t;
+
+static psp_bind_state_t psp_bind_state;
+static int psp_bind_row;
+
+static const char *M_PSPButtonName(int button)
+{
+    switch (button)
+    {
+        case 0:  return "CROSS";
+        case 1:  return "CIRCLE";
+        case 2:  return "SQUARE";
+        case 3:  return "TRIANGLE";
+        case 4:  return "SELECT";
+        case 6:  return "START";
+        case 9:  return "L";
+        case 10: return "R";
+        case 11: return "D-PAD UP";
+        case 12: return "D-PAD DOWN";
+        case 13: return "D-PAD LEFT";
+        case 14: return "D-PAD RIGHT";
+        default: return "---";
+    }
+}
+
+static void M_PSPControls(int choice)
+{
+    M_SetupNextMenu(&PSPControlsDef);
+}
+
+static void M_PSPControlsSelect(int choice)
+{
+    if (choice == NUM_PSP_CONTROLS)
+    {
+        psp_always_run = !psp_always_run;
+        M_SaveDefaults();
+        S_StartSound(NULL, sfx_pistol);
+        return;
+    }
+
+    if (choice > NUM_PSP_CONTROLS)
+    {
+        PSP_SetDefaultJoyButtons();
+        M_SaveDefaults();
+        S_StartSound(NULL, sfx_pistol);
+        return;
+    }
+
+    psp_bind_row = choice;
+    psp_bind_state = PSP_BIND_WAIT_RELEASE;
+}
+
+// Slider: choice 0 = left (smaller), 1 = right (larger). Snaps to steps,
+// so a hand-edited default.cfg value joins the slider's positions.
+static void M_PSPDeadZone(int choice)
+{
+    int pos = psp_stick_dead_zone / PSP_DEAD_ZONE_STEP;
+
+    if (choice == 0 && pos * PSP_DEAD_ZONE_STEP == psp_stick_dead_zone)
+    {
+        --pos;
+    }
+    else if (choice == 1)
+    {
+        ++pos;
+    }
+
+    pos = pos < 0 ? 0 : pos;
+    pos = pos > PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP
+        ? PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP : pos;
+    psp_stick_dead_zone = pos * PSP_DEAD_ZONE_STEP;
+
+    M_SaveDefaults();
+}
+
+static void M_PSPBind(int button)
+{
+    int i;
+
+    // A button does one thing: take it away from any other control.
+    for (i = 0; i < NUM_PSP_CONTROLS; ++i)
+    {
+        if (*psp_control_list[i].binding == button)
+        {
+            *psp_control_list[i].binding = -1;
+        }
+    }
+
+    *psp_control_list[psp_bind_row].binding = button;
+
+    // Save now: leaving with HOME doesn't save the configuration.
+    M_SaveDefaults();
+}
+
+static boolean M_PSPControlsResponder(event_t *ev)
+{
+    int button;
+
+    if (psp_bind_state == PSP_BIND_IDLE)
+    {
+        return false;
+    }
+
+    // While rebinding, only gamepad state matters; swallow everything.
+    if (ev->type != ev_joystick)
+    {
+        return true;
+    }
+
+    switch (psp_bind_state)
+    {
+        case PSP_BIND_WAIT_RELEASE:
+            if (ev->data1 == 0)
+            {
+                psp_bind_state = PSP_BIND_CAPTURE;
+            }
+            break;
+
+        case PSP_BIND_CAPTURE:
+            if (ev->data1 == 0)
+            {
+                break;
+            }
+
+            for (button = 0; !(ev->data1 & (1 << button)); ++button)
+            {
+            }
+
+            if (button == PSP_BUTTON_START)
+            {
+                S_StartSound(NULL, sfx_swtchx);
+            }
+            else
+            {
+                M_PSPBind(button);
+                S_StartSound(NULL, sfx_pistol);
+            }
+            psp_bind_state = PSP_BIND_WAIT_RELEASE_DONE;
+            break;
+
+        case PSP_BIND_WAIT_RELEASE_DONE:
+            if (ev->data1 == 0)
+            {
+                psp_bind_state = PSP_BIND_IDLE;
+            }
+            break;
+
+        default:
+            break;
+    }
+
+    return true;
+}
+
+// The list scrolls inside rows that stay above the status bar.
+#define PSP_CONTROLS_ROWS    7      // rows visible at once
+static int psp_controls_scroll;
+
+static void M_PSPControlsRow(int row, int y)
+{
+    if (row < NUM_PSP_CONTROLS)
+    {
+        // With always run on, the run button walks.
+        M_WriteText(PSPControlsDef.x, y,
+                    psp_control_list[row].binding == &joybspeed
+                        && psp_always_run
+                        ? "WALK (HOLD)" : psp_control_list[row].label);
+
+        if (psp_bind_state != PSP_BIND_IDLE && row == psp_bind_row)
+        {
+            M_WriteText(PSPControlsDef.x + 130, y, "PRESS A BUTTON");
+        }
+        else
+        {
+            M_WriteText(PSPControlsDef.x + 130, y,
+                        M_PSPButtonName(*psp_control_list[row].binding));
+        }
+    }
+    else if (row == NUM_PSP_CONTROLS)
+    {
+        M_WriteText(PSPControlsDef.x, y, "ALWAYS RUN");
+        M_WriteText(PSPControlsDef.x + 130, y, psp_always_run ? "ON" : "OFF");
+    }
+    else if (row == NUM_PSP_CONTROLS + 1)
+    {
+        char label[24];
+        int dot = psp_stick_dead_zone / PSP_DEAD_ZONE_STEP;
+
+        M_snprintf(label, sizeof(label), "DEAD ZONE %d%%",
+                   psp_stick_dead_zone);
+        M_WriteText(PSPControlsDef.x, y, label);
+
+        // The thermometer (13 px tall) centred on the 7 px text line.
+        dot = dot > PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP
+            ? PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP : dot;
+        M_DrawThermo(PSPControlsDef.x + 130, y - 3,
+                     PSP_DEAD_ZONE_MAX / PSP_DEAD_ZONE_STEP + 1, dot);
+    }
+    else
+    {
+        M_WriteText(PSPControlsDef.x, y, "RESET TO DEFAULTS");
+    }
+}
+
+static void M_DrawPSPControls(void)
+{
+    int rows = arrlen(PSPControlsMenu);
+    int row;
+
+    // Title at 2x; while rebinding it says how to cancel instead.
+    if (psp_bind_state != PSP_BIND_IDLE)
+    {
+        const char *hint = "START CANCELS";
+
+        M_PSPWriteTextScaled(160 - M_StringWidth(hint), 12, hint, 2);
+    }
+    else
+    {
+        M_PSPWriteTextScaled(160 - M_StringWidth("CONTROLS"), 12,
+                             "CONTROLS", 2);
+    }
+
+    // Keep the selected row visible. The skull is drawn at
+    // PSPControlsDef.y + itemOn * LINEHEIGHT after this, so moving y
+    // scrolls it with the list.
+    if (itemOn < psp_controls_scroll)
+    {
+        psp_controls_scroll = itemOn;
+    }
+    if (itemOn >= psp_controls_scroll + PSP_CONTROLS_ROWS)
+    {
+        psp_controls_scroll = itemOn - PSP_CONTROLS_ROWS + 1;
+    }
+    PSPControlsDef.y = PSP_CONTROLS_TOP - psp_controls_scroll * LINEHEIGHT;
+
+    for (row = psp_controls_scroll;
+         row < rows && row < psp_controls_scroll + PSP_CONTROLS_ROWS; ++row)
+    {
+        M_PSPControlsRow(row, PSPControlsDef.y + LINEHEIGHT * row + 1);
+    }
+
+    // Arrows when there is more above or below.
+    if (psp_controls_scroll > 0)
+    {
+        M_PSPDrawArrow(160, PSP_CONTROLS_TOP - 10, true);
+    }
+    if (psp_controls_scroll + PSP_CONTROLS_ROWS < rows)
+    {
+        M_PSPDrawArrow(160, PSP_CONTROLS_TOP + LINEHEIGHT * PSP_CONTROLS_ROWS,
+                       false);
+    }
+}
+#endif
 
 void M_Options(int choice)
 {
@@ -1394,6 +1837,13 @@ boolean M_Responder (event_t* ev)
         return false;
     }
 
+#ifdef __PSP__
+    if (M_PSPControlsResponder(ev))
+    {
+        return true;
+    }
+#endif
+
     // "close" button pressed on window?
     if (ev->type == ev_quit)
     {
@@ -1459,7 +1909,15 @@ boolean M_Responder (event_t* ev)
             }
 
 #define JOY_BUTTON_MAPPED(x) ((x) >= 0)
+#ifdef __PSP__
+            // Buttons act once per press (data7: newly pressed), without
+            // joywait; only the directions above repeat while held.
+#define JOY_BUTTON_PRESSED(x) (JOY_BUTTON_MAPPED(x) && (ev->data7 & (1 << (x))) != 0)
+#define JOY_BUTTON_WAIT()
+#else
 #define JOY_BUTTON_PRESSED(x) (JOY_BUTTON_MAPPED(x) && (ev->data1 & (1 << (x))) != 0)
+#define JOY_BUTTON_WAIT() (joywait = I_GetTime() + 5)
+#endif
 
 #ifdef __PSP__
             // PSP convention: Cross confirms, Circle goes back.
@@ -1491,7 +1949,7 @@ boolean M_Responder (event_t* ev)
                     }
                     key = key_menu_forward;
                 }
-                joywait = I_GetTime() + 5;
+                JOY_BUTTON_WAIT();
             }
             if (JOY_BUTTON_PRESSED(MENU_JOYB_BACK))
             {
@@ -1509,13 +1967,13 @@ boolean M_Responder (event_t* ev)
                 {
                     key = key_menu_back;
                 }
-                joywait = I_GetTime() + 5;
+                JOY_BUTTON_WAIT();
             }
         }
         if (JOY_BUTTON_PRESSED(joybmenu))
         {
             key = key_menu_activate;
-            joywait = I_GetTime() + 5;
+            JOY_BUTTON_WAIT();
         }
     }
     else
@@ -1789,6 +2247,25 @@ boolean M_Responder (event_t* ev)
 
     // Keys usable within menu
 
+#ifdef __PSP__
+    // The Controls list stops at its ends instead of wrapping round.
+    if (currentMenu == &PSPControlsDef
+     && (key == key_menu_down || key == key_menu_up))
+    {
+        if (key == key_menu_down && itemOn < currentMenu->numitems - 1)
+        {
+            ++itemOn;
+            S_StartSound(NULL, sfx_pstop);
+        }
+        else if (key == key_menu_up && itemOn > 0)
+        {
+            --itemOn;
+            S_StartSound(NULL, sfx_pstop);
+        }
+        return true;
+    }
+#endif
+
     if (key == key_menu_down)
     {
         // Move down to next item
@@ -1851,8 +2328,11 @@ boolean M_Responder (event_t* ev)
 	    currentMenu->lastOn = itemOn;
 	    if (currentMenu->menuitems[itemOn].status == 2)
 	    {
+#ifndef __PSP__
+		// (On PSP, confirm leaves sliders alone: left/right move them.)
 		currentMenu->menuitems[itemOn].routine(1);      // right arrow
 		S_StartSound(NULL,sfx_stnmov);
+#endif
 	    }
 	    else
 	    {
@@ -2050,7 +2530,16 @@ void M_Drawer (void)
 
     
     // DRAW SKULL
-    V_DrawPatchDirect(x + SKULLXOFF, currentMenu->y - 5 + itemOn*LINEHEIGHT,
+    y = currentMenu->y - 5 + itemOn*LINEHEIGHT;
+#ifdef __PSP__
+    // Follow the lowered Options > Controls entry.
+    if (currentMenu == &OptionsDef
+     && itemOn == psp_controls - (psp_no_screensize ? 2 : 0))
+    {
+        y += PSP_CONTROLS_ENTRY_DROP;
+    }
+#endif
+    V_DrawPatchDirect(x + SKULLXOFF, y,
 		      W_CacheLumpName(DEH_String(skullName[whichSkull]),
 				      PU_CACHE));
 }

@@ -75,6 +75,12 @@
 
 #include "g_game.h"
 
+#ifdef __PSP__
+// 1 (default): run unless the run button is held. Set in default.cfg or
+// Options > Controls.
+int psp_always_run = 1;
+#endif
+
 
 #define SAVEGAMESIZE	0x2c000
 
@@ -354,6 +360,15 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
          || gamekeydown[key_speed] 
          || joybuttons[joybspeed]
          || mousebuttons[mousebspeed];
+
+#ifdef __PSP__
+    // Always run (psp_always_run, default on): holding the run button
+    // walks instead.
+    if (psp_always_run)
+    {
+        speed = !speed;
+    }
+#endif
  
     forward = side = 0;
     
@@ -412,8 +427,19 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
         {
             // Cubic response curve allows for finer control when stick
             // deflection is small.
+#ifdef __PSP__
+            // A quarter linear plus three quarters cubic: pure cubic gave
+            // almost no turn for small nub movements. The menu's mouse
+            // sensitivity slider (0-9, default 5) scales the stick:
+            // x0.29 to x1.57, x1 at 5.
+            joyxmove = joyxmove / 4
+                     + FixedMul(FixedMul(joyxmove, joyxmove), joyxmove) / 4 * 3;
+            joyxmove = joyxmove * joystick_turn_sensitivity / 10;
+            joyxmove = joyxmove * (mouseSensitivity + 2) / 7;
+#else
             joyxmove = FixedMul(FixedMul(joyxmove, joyxmove), joyxmove);
             joyxmove = joyxmove * joystick_turn_sensitivity / 10;
+#endif
             cmd->angleturn -= FixedMul(angleturn[1], joyxmove);
         }
         else if (joystick_turn_sensitivity)
@@ -808,10 +834,16 @@ boolean G_Responder (event_t* ev)
     { 
 	if (ev->type == ev_keydown ||  
 	    (ev->type == ev_mouse && ev->data1) || 
-	    (ev->type == ev_joystick && ev->data1) ) 
-	{ 
-	    M_StartControlPanel (); 
+#ifdef __PSP__
+	    (ev->type == ev_joystick && ev->data7) )   // newly pressed only
+	{
+	    M_StartControlPanel ();
+#else
+	    (ev->type == ev_joystick && ev->data1) )
+	{
+	    M_StartControlPanel ();
 	    joywait = I_GetTime() + 5;
+#endif
 	    return true; 
 	} 
 	return false; 

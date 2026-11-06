@@ -196,26 +196,46 @@ int key_menu_screenshot = 0;
 
 #ifdef __PSP__
 
-// Default PSP layout. Values are SDL_GameControllerButton numbers for SDL's
-// "PSP builtin joypad" mapping: 0 Cross, 1 Circle, 2 Square, 3 Triangle,
-// 4 Select, 6 Start, 9 L, 10 R, 11-14 D-pad up/down/left/right.
-// The analog stick moves (up/down) and turns (left/right).
+// Default PSP layout (PSP_SetDefaultJoyButtons has the same values). Values
+// are SDL_GameControllerButton numbers for SDL's "PSP builtin joypad"
+// mapping: 0 Cross, 1 Circle, 2 Square, 3 Triangle, 4 Select, 6 Start,
+// 9 L, 10 R, 11-14 D-pad up/down/left/right. The analog stick moves
+// (up/down) and turns (left/right). Rebind in Options > Controls.
 
-int joybfire = 10;          // R
-int joybstrafe = 2;         // Square (hold: stick strafes)
-int joybuse = 0;            // Cross
-int joybspeed = 9;          // L (run)
+int joybfire = 0;           // Cross
+int joybstrafe = 12;        // D-pad down (hold: stick strafes)
+int joybuse = 3;            // Triangle
+int joybspeed = 11;         // D-pad up (hold: run)
 
-int joybstrafeleft = 13;    // D-pad left
-int joybstraferight = 14;   // D-pad right
+int joybstrafeleft = 9;     // L
+int joybstraferight = 10;   // R
 
 int joybjump = -1;
 
-int joybprevweapon = 1;     // Circle
-int joybnextweapon = 3;     // Triangle
+int joybprevweapon = 2;     // Square
+int joybnextweapon = 1;     // Circle
 
 int joybmenu = 6;           // Start
 int joybautomap = 4;        // Select
+
+void PSP_SetDefaultJoyButtons(void)
+{
+    extern int psp_always_run;
+    extern int psp_stick_dead_zone;
+
+    psp_always_run = 1;
+    psp_stick_dead_zone = 15;   // PSP_STICK_DEAD_ZONE_DEFAULT (i_joystick.h)
+    joybfire = 0;
+    joybstrafe = 12;
+    joybuse = 3;
+    joybspeed = 11;
+    joybstrafeleft = 9;
+    joybstraferight = 10;
+    joybprevweapon = 2;
+    joybnextweapon = 1;
+    joybmenu = 6;
+    joybautomap = 4;
+}
 
 #else
 

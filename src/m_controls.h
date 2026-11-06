@@ -166,6 +166,11 @@ extern int joybstraferight;
 extern int joybprevweapon;
 extern int joybnextweapon;
 
+#ifdef __PSP__
+// Restore the default PSP button layout (m_controls.c).
+void PSP_SetDefaultJoyButtons(void);
+#endif
+
 extern int joybmenu;
 extern int joybautomap;
 

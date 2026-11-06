@@ -104,6 +104,10 @@ extern int use_analog;
 extern int joystick_turn_sensitivity;
 extern int joystick_move_sensitivity;
 extern int joystick_look_sensitivity;
+#ifdef __PSP__
+#define PSP_STICK_DEAD_ZONE_DEFAULT 15
+extern int psp_stick_dead_zone;
+#endif
 
 void I_InitJoystick(void);
 void I_ShutdownJoystick(void);

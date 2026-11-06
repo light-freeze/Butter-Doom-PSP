@@ -32,6 +32,7 @@
 #include "m_config.h"
 #include "m_fixed.h"
 #include "m_misc.h"
+#include "m_controls.h"
 
 static SDL_GameController *gamepad = NULL;
 static SDL_Joystick *joystick = NULL;
@@ -39,6 +40,57 @@ static SDL_Joystick *joystick = NULL;
 // Configuration variables:
 
 // Standard default.cfg Joystick enable/disable
+
+#ifdef __PSP__
+// Version of the PSP default button layout last applied. Saved configs
+// keep every binding, so a new default layout is applied over them once,
+// when this is older than PSP_CONTROLS_VERSION.
+// 2: the 2026-11-06 button layout. 3: stick dead zone 10 -> 15 only
+// (bindings kept).
+#define PSP_CONTROLS_VERSION 3
+#define PSP_CONTROLS_LAYOUT_VERSION 2
+static int psp_controls_version = 0;
+#endif
+
+#ifdef __PSP__
+#include <pspctrl.h>
+
+// Buttons down at the previous joystick event (for event_t data7).
+static int psp_last_buttons = 0;
+
+// Analog nub dead zone, percent of full deflection. Replaces
+// joystick_x/y_dead_zone (33) for the nub, which is read raw: SDL's PSP
+// driver passes it through an S-curve that, with the 33% dead zone on
+// top, left only the outer ~60% of the travel and made small aiming
+// adjustments hard. Slider on the Options > Controls page. The remap
+// starts at the dead zone's edge: just outside it the output is 0.
+int psp_stick_dead_zone = PSP_STICK_DEAD_ZONE_DEFAULT;
+
+// Deflection treated as full: nubs seldom reach the very edge.
+#define PSP_NUB_FULL 118
+
+// Raw nub position (0-255, centre 128) to -32767..32767, linear, with the
+// dead zone removed so output starts at 0 just past it.
+static int PSP_NubAxis(int raw)
+{
+    int v = raw - 128;
+    int mag = v < 0 ? -v : v;
+    int dz = 128 * psp_stick_dead_zone / 100;
+
+    if (mag <= dz || dz >= PSP_NUB_FULL)
+    {
+        return 0;
+    }
+
+    mag = (mag - dz) * 32767 / (PSP_NUB_FULL - dz);
+    if (mag > 32767)
+    {
+        mag = 32767;
+    }
+
+    return v < 0 ? -mag : mag;
+}
+#endif
 
 #ifdef __PSP__
 // The PSP's own buttons are an SDL game controller; on by default.
@@ -437,6 +489,24 @@ void I_UpdateGamepad(void)
         axis_values[SDL_CONTROLLER_AXIS_RIGHTY] =
             SDL_GameControllerGetAxis(gamepad, SDL_CONTROLLER_AXIS_RIGHTY);
 
+#ifdef __PSP__
+        // The nub read raw and linear (see PSP_NubAxis), with its own
+        // dead zone already applied: none is applied again below.
+        {
+            SceCtrlData pad;
+
+            if (sceCtrlPeekBufferPositive(&pad, 1) > 0)
+            {
+                axis_values[SDL_CONTROLLER_AXIS_LEFTX] = PSP_NubAxis(pad.Lx);
+                axis_values[SDL_CONTROLLER_AXIS_LEFTY] = PSP_NubAxis(pad.Ly);
+            }
+        }
+#define joystick_x_dead_zone      0
+#define joystick_y_dead_zone      0
+#define joystick_strafe_dead_zone 0
+#define joystick_look_dead_zone   0
+#endif
+
         ev.type = ev_joystick;
         ev.data1 = GetButtonsStateGamepad();
         ev.data2 = GetAxisStateGamepad(axis_values, joystick_x_axis,
@@ -450,6 +520,14 @@ void I_UpdateGamepad(void)
                                        joystick_look_invert,
                                        joystick_look_dead_zone);
         ev.data6 = GetDirectionalInputGamepad(axis_values);
+#ifdef __PSP__
+        ev.data7 = ev.data1 & ~psp_last_buttons;
+        psp_last_buttons = ev.data1;
+#undef joystick_x_dead_zone
+#undef joystick_y_dead_zone
+#undef joystick_strafe_dead_zone
+#undef joystick_look_dead_zone
+#endif
 
         D_PostEvent(&ev);
     }
@@ -526,6 +604,27 @@ static int DeviceIndex(void)
 void I_InitJoystick(void)
 {
     int index;
+
+#ifdef __PSP__
+    if (psp_controls_version < PSP_CONTROLS_LAYOUT_VERSION)
+    {
+        printf("I_InitJoystick: applying the new default PSP button "
+               "layout (version %d)\n", PSP_CONTROLS_LAYOUT_VERSION);
+        PSP_SetDefaultJoyButtons();
+    }
+    else if (psp_controls_version < 3
+          && psp_stick_dead_zone < PSP_STICK_DEAD_ZONE_DEFAULT)
+    {
+        printf("I_InitJoystick: stick dead zone %d%% -> %d%%\n",
+               psp_stick_dead_zone, PSP_STICK_DEAD_ZONE_DEFAULT);
+        psp_stick_dead_zone = PSP_STICK_DEAD_ZONE_DEFAULT;
+    }
+    psp_controls_version = PSP_CONTROLS_VERSION;
+
+    // The nub is read directly in I_UpdateGamepad (SDL sets this too).
+    sceCtrlSetSamplingCycle(0);
+    sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+#endif
 
 #ifdef __PSP__
     // No GUID needed: the built-in pad is the first (only) gamepad.
@@ -805,6 +904,10 @@ void I_UpdateJoystick(void)
         ev.data5 = GetAxisState(joystick_look_axis, joystick_look_invert,
                                 joystick_look_dead_zone);
         ev.data6 = GetDirectionalInput(ev.data2, ev.data3);
+#ifdef __PSP__
+        ev.data7 = ev.data1 & ~psp_last_buttons;
+        psp_last_buttons = ev.data1;
+#endif
         D_PostEvent(&ev);
     }
 }
@@ -816,6 +919,10 @@ void I_BindJoystickVariables(void)
     M_BindIntVariable("use_joystick",          &usejoystick);
     M_BindIntVariable("use_gamepad",           &use_gamepad);
     M_BindIntVariable("gamepad_type",          &gamepad_type);
+#ifdef __PSP__
+    M_BindIntVariable("psp_controls_version",  &psp_controls_version);
+    M_BindIntVariable("psp_stick_dead_zone",   &psp_stick_dead_zone);
+#endif
     M_BindStringVariable("joystick_guid",      &joystick_guid);
     M_BindIntVariable("joystick_index",        &joystick_index);
     M_BindIntVariable("joystick_x_axis",       &joystick_x_axis);

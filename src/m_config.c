@@ -814,6 +814,27 @@ static default_t extra_defaults_list[] =
     //
 
     CONFIG_VARIABLE_INT(psp_widescreen),
+
+    //!
+    // Version of the default PSP button layout last applied (see
+    // i_joystick.c). Lower values get the current defaults once.
+    //
+
+    CONFIG_VARIABLE_INT(psp_controls_version),
+
+    //!
+    // Analog nub dead zone, percent of full deflection (default 15; slider on
+    // Options > Controls, 0-30 in steps of 3).
+    // The joystick_*_dead_zone values don't apply to the nub.
+    //
+
+    CONFIG_VARIABLE_INT(psp_stick_dead_zone),
+
+    //!
+    // If non-zero (the default), always run; holding the run button walks.
+    //
+
+    CONFIG_VARIABLE_INT(psp_always_run),
 #endif
 
     //!

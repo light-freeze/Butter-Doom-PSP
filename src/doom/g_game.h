@@ -22,6 +22,10 @@
 
 #include "doomdef.h"
 #include "d_event.h"
+
+#ifdef __PSP__
+extern int psp_always_run;
+#endif
 #include "d_ticcmd.h"
 #include "m_fixed.h"
 

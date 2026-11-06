@@ -602,9 +602,14 @@ AM_Responder
     rc = false;
 
     if (ev->type == ev_joystick && joybautomap >= 0
+#ifdef __PSP__
+        && (ev->data7 & (1 << joybautomap)) != 0)   // newly pressed only
+    {
+#else
         && (ev->data1 & (1 << joybautomap)) != 0)
     {
         joywait = I_GetTime() + 5;
+#endif
 
         if (!automapactive)
         {

@@ -75,6 +75,12 @@ typedef struct
 
     // Event-specific data; see the descriptions given above.
     int data1, data2, data3, data4, data5, data6;
+#ifdef __PSP__
+    // ev_joystick: buttons pressed since the previous joystick event
+    // (data1 holds every button down). Menus and toggles act on these,
+    // so a held button fires once.
+    int data7;
+#endif
 } event_t;
 
  

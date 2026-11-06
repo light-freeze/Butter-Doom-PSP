@@ -228,6 +228,12 @@ boolean D_Display (void)
 	    redrawsbar = true;
 	if (inhelpscreensstate && !inhelpscreens)
 	    redrawsbar = true;              // just put away the help screen
+#ifdef __PSP__
+	// The status bar only redraws what changed, so menu text drawn over
+	// it would stay: redraw it fully while a menu is up and once after.
+	if (menuactive || menuactivestate)
+	    redrawsbar = true;
+#endif
 	ST_Drawer (VIEW2D_H == SCREENHEIGHT, redrawsbar );
 	fullscreen = VIEW2D_H == SCREENHEIGHT;
 	break;
@@ -425,6 +431,9 @@ void D_BindVariables(void)
     M_BindIntVariable("vanilla_savegame_limit", &vanilla_savegame_limit);
     M_BindIntVariable("vanilla_demo_limit",     &vanilla_demo_limit);
     M_BindIntVariable("show_endoom",            &show_endoom);
+#ifdef __PSP__
+    M_BindIntVariable("psp_always_run",         &psp_always_run);
+#endif
     M_BindIntVariable("show_diskicon",          &show_diskicon);
 
     // Multiplayer chat macros
