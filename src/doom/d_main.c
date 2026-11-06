@@ -85,6 +85,9 @@
 // Native widescreen: whether this frame drew the 3D view.
 static boolean psp_drew_3d;
 #endif
+#ifdef __PSP__
+#include "psp_launcher.h"
+#endif
 #include "psp_perf.h" // PERF-LOG
 
 #include "doom_icon.c"
@@ -1851,7 +1854,14 @@ void D_DoomMain (void)
     // we've finished loading Dehacked patches.
     D_SetGameDescription();
 
+#ifdef __PSP__
+    // saves/<game>/ and music/<game>/ (psp_launcher.c, i_musicpack.c).
+    PSP_SetGameName(D_SaveGameIWADName(gamemission, gamevariant));
+#endif
     savegamedir = M_GetSaveGameDir(D_SaveGameIWADName(gamemission, gamevariant));
+#ifdef __PSP__
+    PSP_MoveOldSaves(savegamedir);
+#endif
 
     // Check for -file in shareware
     if (modifiedgame && (gamevariant != freedoom))

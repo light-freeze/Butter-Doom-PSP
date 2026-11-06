@@ -25,6 +25,7 @@
 #ifdef __PSP__
 // We supply main() and the module header ourselves (psp/psp_platform.c).
 #define SDL_MAIN_HANDLED
+#include "psp_launcher.h"
 #include "psp_platform.h"
 #endif
 
@@ -61,6 +62,22 @@ int main(int argc, char **argv)
     {
         myargv[i] = M_StringDuplicate(argv[i]);
     }
+
+#ifdef __PSP__
+    // The game picker: its choice becomes "-iwad <file>".
+    if (!M_ParmExists("-iwad"))
+    {
+        const char *iwad = PSP_ChooseGame();
+
+        if (iwad != NULL)
+        {
+            myargv = realloc(myargv, (myargc + 2) * sizeof(char *));
+            assert(myargv != NULL);
+            myargv[myargc++] = M_StringDuplicate("-iwad");
+            myargv[myargc++] = M_StringDuplicate(iwad);
+        }
+    }
+#endif
 
     //!
     // Print the program version and exit.

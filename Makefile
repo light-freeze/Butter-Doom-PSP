@@ -24,7 +24,7 @@ TXT_OBJS = $(patsubst %.c,%.o,$(wildcard textscreen/*.c))
 OPL_OBJS = opl/opl.o opl/opl_queue.o opl/opl_sdl.o opl/opl_timer.o opl/opl3.o
 PCS_OBJS = pcsound/pcsound.o pcsound/pcsound_sdl.o
 
-OBJS = psp/psp_platform.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
+OBJS = psp/psp_platform.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
 
 INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
 

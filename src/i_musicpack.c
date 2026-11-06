@@ -25,6 +25,7 @@
 #ifdef __PSP__
 #include <dirent.h>
 #include <strings.h>
+#include "psp_launcher.h"
 #endif
 
 #include "SDL.h"
@@ -1032,6 +1033,17 @@ static void LoadSubstituteConfigs(void)
     // We can configure the path to music packs using the music_pack_path
     // configuration variable. Otherwise we use the current directory, or
     // $configdir/music to look for .cfg files.
+#ifdef __PSP__
+    // One folder per game: music/doom/, music/doom2/, music/tnt/...
+    // (psp_launcher.c).
+    if (strcmp(music_pack_path, "") != 0 && PSP_GameName() != NULL)
+    {
+        musicdir = M_StringJoin(music_pack_path, DIR_SEPARATOR_S,
+                                PSP_GameName(), DIR_SEPARATOR_S, NULL);
+        printf("Music pack folder: %s\n", musicdir);
+    }
+    else
+#endif
     if (strcmp(music_pack_path, "") != 0)
     {
         musicdir = M_StringJoin(music_pack_path, DIR_SEPARATOR_S, NULL);

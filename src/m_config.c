@@ -2814,6 +2814,27 @@ char *M_GetSaveGameDir(const char *iwadname)
         savegamedir = M_StringDuplicate(configdir);
     }
 #endif
+#ifdef __PSP__
+    // One folder per game next to the EBOOT: saves/doom/, saves/doom2/...
+    // (iwadname is the save game IWAD name, e.g. "doom2.wad").
+    else
+    {
+        char *name = M_StringDuplicate(iwadname);
+        char *dot = strrchr(name, '.');
+
+        if (dot != NULL)
+        {
+            *dot = '\0';
+        }
+
+        M_MakeDirectory("saves");
+        savegamedir = M_StringJoin("saves", DIR_SEPARATOR_S, name,
+                                   DIR_SEPARATOR_S, NULL);
+        M_MakeDirectory(savegamedir);
+        free(name);
+        printf("Save games in %s\n", savegamedir);
+    }
+#else
     // If not "doing" a configuration directory (Windows), don't "do"
     // a savegame directory, either.
     else if (!strcmp(configdir, exedir))
@@ -2836,6 +2857,7 @@ char *M_GetSaveGameDir(const char *iwadname)
 
         free(topdir);
     }
+#endif
 
     return savegamedir;
 }
