@@ -123,6 +123,13 @@ EV_Teleport
 
 		thing->angle = m->angle;
 		thing->momx = thing->momy = thing->momz = 0;
+
+#ifdef __PSP__
+		// Don't interpolate across the teleport.
+		thing->interp_stamp = 0;
+		if (thing->player)
+		    thing->player->interp_stamp = 0;
+#endif
 		return 1;
 	    }	
 	}

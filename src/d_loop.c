@@ -732,6 +732,23 @@ void TryRunTics (void)
     if (counts < 1)
 	counts = 1;
 
+#ifdef __PSP__
+    // Uncapped frame rate: if no tic is due yet, return and draw an
+    // interpolated frame instead of sleeping until the next tic.
+    if (psp_uncapped_fps && !net_client_connected && !singletics
+     && PlayersInGame())
+    {
+        if (availabletics < 1)
+        {
+            return;
+        }
+        if (counts > availabletics)
+        {
+            counts = availabletics;
+        }
+    }
+#endif
+
     // wait for new tics if needed
     while (!PlayersInGame() || lowtic < gametic/ticdup + counts)
     {

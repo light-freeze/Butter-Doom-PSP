@@ -66,6 +66,12 @@ typedef struct
     fixed_t	sx;
     fixed_t	sy;
 
+#ifdef __PSP__
+    // Frame interpolation (r_interp.c).
+    fixed_t	old_sx, old_sy;
+    fixed_t	real_sx, real_sy;
+#endif
+
 } pspdef_t;
 
 

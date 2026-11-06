@@ -88,6 +88,10 @@ static SDL_Rect psp_dest_rect = { 0, 0, 480, 272 };
 // 1: draw with the GPU directly from the 8-bit frame (psp/psp_video.c).
 // 0: the SDL renderer path, kept as a fallback (set in default.cfg).
 int psp_native_video = 1;
+
+// 1: draw up to 60 frames a second, interpolated between game tics
+// (src/doom/r_interp.c). 0: one frame per tic (35 fps), as in vanilla.
+int psp_uncapped_fps = 1;
 #endif
 
 static SDL_Rect blit_rect = {
@@ -1662,6 +1666,7 @@ void I_BindVideoVariables(void)
 {
 #ifdef __PSP__
     M_BindIntVariable("psp_native_video",          &psp_native_video);
+    M_BindIntVariable("psp_uncapped_fps",          &psp_uncapped_fps);
 #endif
     M_BindIntVariable("use_mouse",                 &usemouse);
     M_BindIntVariable("fullscreen",                &fullscreen);

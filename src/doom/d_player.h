@@ -156,7 +156,13 @@ typedef struct player_s
     pspdef_t		psprites[NUMPSPRITES];
 
     // True if secret level has been done.
-    boolean		didsecret;	
+    boolean		didsecret;
+
+#ifdef __PSP__
+    // Frame interpolation (r_interp.c).
+    fixed_t		old_viewz, real_viewz;
+    unsigned int	interp_stamp;
+#endif	
 
 } player_t;
 

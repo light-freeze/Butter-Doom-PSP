@@ -23,6 +23,10 @@
 
 #include "doomstat.h"
 
+#ifdef __PSP__
+#include "r_interp.h"
+#endif
+
 
 int	leveltime;
 
@@ -138,6 +142,11 @@ void P_Ticker (void)
     {
 	return;
     }
+
+#ifdef __PSP__
+    // Positions before this tic moves anything, for frame interpolation.
+    R_InterpSnapshot();
+#endif
     
 		
     for (i=0 ; i<MAXPLAYERS ; i++)

@@ -85,6 +85,10 @@ extern boolean screenvisible;
 extern int vanilla_keyboard_mapping;
 extern boolean screensaver_mode;
 extern int usegamma;
+
+#ifdef __PSP__
+extern int psp_uncapped_fps;
+#endif
 extern pixel_t *I_VideoBuffer;
 
 extern int screen_width;

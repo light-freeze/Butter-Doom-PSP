@@ -74,6 +74,10 @@
 #include "statdump.h"
 
 #include "d_main.h"
+
+#ifdef __PSP__
+#include "r_interp.h"
+#endif
 #include "psp_perf.h" // PERF-LOG
 
 #include "doom_icon.c"
@@ -234,7 +238,13 @@ boolean D_Display (void)
     if (gamestate == GS_LEVEL && !automapactive && gametic)
     {
 	PERF_BEGIN(PERF_RENDER); // PERF-LOG
+#ifdef __PSP__
+	R_InterpBegin();
+#endif
 	R_RenderPlayerView (&players[displayplayer]);
+#ifdef __PSP__
+	R_InterpEnd();
+#endif
 	PERF_END(PERF_RENDER); // PERF-LOG
     }
 

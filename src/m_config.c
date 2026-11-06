@@ -799,6 +799,14 @@ static default_t extra_defaults_list[] =
     //
 
     CONFIG_VARIABLE_INT(psp_native_video),
+
+    //!
+    // If non-zero (the default), draw up to 60 frames per second and
+    // interpolate between game tics. If zero, draw one frame per tic
+    // (35 fps) as vanilla Doom does.
+    //
+
+    CONFIG_VARIABLE_INT(psp_uncapped_fps),
 #endif
 
     //!

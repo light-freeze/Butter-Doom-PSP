@@ -275,7 +275,17 @@ typedef struct mobj_s
     mapthing_t		spawnpoint;	
 
     // Thing being chased/attacked for tracers.
-    struct mobj_s*	tracer;	
+    struct mobj_s*	tracer;
+
+#ifdef __PSP__
+    // Frame interpolation (r_interp.c): position at the start of the tic,
+    // the real position while a frame is drawn, and the snapshot stamp.
+    fixed_t		old_x, old_y, old_z;
+    angle_t		old_angle;
+    fixed_t		real_x, real_y, real_z;
+    angle_t		real_angle;
+    unsigned int	interp_stamp;
+#endif	
     
 } mobj_t;
 

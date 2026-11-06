@@ -127,6 +127,12 @@ typedef	struct
 
     int			linecount;
     struct line_s**	lines;	// [linecount] size
+
+#ifdef __PSP__
+    // Frame interpolation (r_interp.c).
+    fixed_t	old_floorheight, old_ceilingheight;
+    fixed_t	real_floorheight, real_ceilingheight;
+#endif
     
 } sector_t;
 
