@@ -218,10 +218,11 @@ void I_InitGamepad(void)
     joystick_index = index;
     gamepad_type = SDL_GameControllerTypeForIndex(index);
 
-    if (strcmp(joystick_guid, ""))
-    {
-        joystick_guid = malloc(GUID_STRING_BUF_SIZE);
-    }
+    // DoomPSP fix: upstream only allocated when joystick_guid was non-empty,
+    // so with no GUID configured it wrote the GUID into the "" literal,
+    // which the compiler shares with every other empty string (video_driver
+    // among them). Always use a fresh buffer.
+    joystick_guid = malloc(GUID_STRING_BUF_SIZE);
 
     guid = SDL_JoystickGetDeviceGUID(joystick_index);
     SDL_JoystickGetGUIDString(guid, joystick_guid, GUID_STRING_BUF_SIZE);

@@ -44,7 +44,12 @@
 #include "z_zone.h"
 
 
+#ifdef __PSP__
+// OGG/FLAC/MP3 packs go in the "music" folder next to the EBOOT.
+char *music_pack_path = "music";
+#else
 char *music_pack_path = "";
+#endif
 
 
 #ifndef DISABLE_SDL2MIXER

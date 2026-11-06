@@ -14,6 +14,12 @@
 // into that folder.
 void PSP_Init(int argc, char **argv);
 
+// Log a startup step with the current largest free block.
+void PSP_Trace(const char *step);
+
+// Show a fatal error on screen and wait for a button press.
+void PSP_ShowError(const char *msg);
+
 // Size in bytes of the largest block malloc() can currently return.
 size_t PSP_LargestFreeBlock(void);
 

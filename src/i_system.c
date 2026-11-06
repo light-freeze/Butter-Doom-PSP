@@ -358,6 +358,16 @@ void I_Error (const char *error, ...)
     // Pop up a GUI dialog box to show the error message, if the
     // game was not run from the console (and the user will
     // therefore be unable to otherwise see the message).
+#ifdef __PSP__
+    // No message boxes on the PSP: release the display, then print the
+    // error on the debug screen and wait for a button.
+    SDL_Quit();
+
+    if (exit_gui_popup)
+    {
+        PSP_ShowError(msgbuf);
+    }
+#else
     if (exit_gui_popup && !I_ConsoleStdout())
     {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
@@ -367,6 +377,7 @@ void I_Error (const char *error, ...)
     // abort();
 
     SDL_Quit();
+#endif
 
     exit(-1);
 }

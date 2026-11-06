@@ -9,6 +9,10 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <pspctrl.h>
+#include <pspdebug.h>
+#include <pspdisplay.h>
+#include <pspiofilemgr.h>
 #include <pspkernel.h>
 
 #include "psp_platform.h"
@@ -25,10 +29,11 @@ PSP_HEAP_SIZE_KB(-2048);
 
 #define LOG_NAME "doompsp_log.txt"
 
+static char log_path[256] = LOG_NAME;
+
 static int ExitCallback(int arg1, int arg2, void *common)
 {
     fflush(stdout);
-    fflush(stderr);
     sceKernelExitGame();
     return 0;
 }
@@ -47,13 +52,54 @@ static int CallbackThread(SceSize args, void *argp)
 static void ExitToXMB(void)
 {
     fflush(stdout);
-    fflush(stderr);
     sceKernelExitGame();
+}
+
+// Every write opens, appends and closes the log file. Slower than a normal
+// FILE, but the memory stick only records a file's new length when it is
+// closed, so this is the only way the log survives a crash intact.
+static int LogWrite(void *cookie, const char *buf, int n)
+{
+    SceUID fd = sceIoOpen(log_path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_APPEND,
+                          0777);
+
+    if (fd >= 0)
+    {
+        sceIoWrite(fd, buf, n);
+        sceIoClose(fd);
+    }
+
+    return n;
+}
+
+static void InitLog(void)
+{
+    SceUID fd;
+    FILE *log;
+
+    // Start each run with an empty log.
+    fd = sceIoOpen(log_path, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (fd >= 0)
+    {
+        sceIoClose(fd);
+    }
+
+    log = fwopen(NULL, LogWrite);
+    if (log == NULL)
+    {
+        return;
+    }
+
+    setvbuf(log, NULL, _IOLBF, 1024);
+
+    // One stream for both, so nothing written to stderr (I_Error) is lost.
+    stdout = log;
+    stderr = log;
 }
 
 void PSP_Init(int argc, char **argv)
 {
-    char dir[256];
+    char dir[200];
     char *slash;
     int th;
 
@@ -76,28 +122,48 @@ void PSP_Init(int argc, char **argv)
         {
             *slash = '\0';
             chdir(dir);
+            snprintf(log_path, sizeof(log_path), "%s/%s", dir, LOG_NAME);
         }
     }
 
-    // Nothing else captures stdout on hardware. Line buffering keeps the
-    // log complete up to a crash; the game prints little after startup.
-    // Truncate once, then open both streams in append mode so they don't
-    // overwrite each other (there is no dup2 on the PSP).
-    {
-        FILE *f = fopen(LOG_NAME, "w");
+    InitLog();
+}
 
-        if (f != NULL)
+void PSP_Trace(const char *step)
+{
+    printf("[trace] %s (largest free block %u KiB)\n", step,
+           (unsigned int) (PSP_LargestFreeBlock() / 1024));
+}
+
+void PSP_ShowError(const char *msg)
+{
+    SceCtrlData pad;
+    unsigned int prev = 0xFFFFFFFF;
+    int frames;
+
+    pspDebugScreenInit();
+    pspDebugScreenSetBackColor(0xFF000000);
+    pspDebugScreenSetTextColor(0xFFFFFFFF);
+    pspDebugScreenClear();
+    pspDebugScreenPrintf("Chocolate Doom has stopped with an error:\n\n");
+    pspDebugScreenSetTextColor(0xFF4040FF);
+    pspDebugScreenPrintf("%s\n\n", msg);
+    pspDebugScreenSetTextColor(0xFFFFFFFF);
+    pspDebugScreenPrintf("The message is also in " LOG_NAME ".\n");
+    pspDebugScreenPrintf("Press any button to return to the XMB.\n");
+
+    sceCtrlSetSamplingCycle(0);
+    sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
+
+    // Wait for a new press (ignore buttons already held), at most ~60 s.
+    for (frames = 0; frames < 60 * 60; ++frames)
+    {
+        sceCtrlReadBufferPositive(&pad, 1);
+        if (pad.Buttons & ~prev)
         {
-            fclose(f);
+            break;
         }
-    }
-    if (freopen(LOG_NAME, "a", stdout) != NULL)
-    {
-        setvbuf(stdout, NULL, _IOLBF, 0);
-    }
-    if (freopen(LOG_NAME, "a", stderr) != NULL)
-    {
-        setvbuf(stderr, NULL, _IONBF, 0);
+        prev = pad.Buttons;
     }
 }
 
