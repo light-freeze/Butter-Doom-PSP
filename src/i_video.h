@@ -104,6 +104,10 @@ extern int psp_native_video;
 extern int psp_render_native;
 extern int rendwidth, rendheight;
 extern pixel_t *I_RenderBuffer;
+// Rendering into VRAM, I_RenderBuffer alternates between two buffers after
+// each frame; the renderer sets this to move its row pointers by delta.
+#include <stddef.h>
+extern void (*I_RenderBufferMoved)(ptrdiff_t delta);
 #define RENDERWIDTH  rendwidth
 #define RENDERHEIGHT rendheight
 

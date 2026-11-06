@@ -883,8 +883,23 @@ void R_DrawSpanLow (void)
     } while (count--);
 }
 
+#ifdef __PSP__
+// Rows ylookup holds in native mode, for R_RenderBufferMoved.
+static int ylookup_rows;
+
+// I_RenderBuffer moved to the other VRAM buffer (i_video.c): move the row
+// pointers with it.
+static void R_RenderBufferMoved(ptrdiff_t delta)
+{
+    int i;
+
+    for (i = 0; i < ylookup_rows; ++i)
+	ylookup[i] += delta;
+}
+#endif
+
 //
-// R_InitBuffer 
+// R_InitBuffer
 // Creats lookup tables that avoid
 //  multiplies and other hazzles
 //  for getting the framebuffer address
@@ -909,6 +924,8 @@ R_InitBuffer
 	    columnofs[i] = viewwindowx + i;
 	for (i=0 ; i<height ; i++)
 	    ylookup[i] = I_RenderBuffer + (i+viewwindowy)*RENDERWIDTH;
+	ylookup_rows = height;
+	I_RenderBufferMoved = R_RenderBufferMoved;
 	// Outside a reduced window the buffer must stay black.
 	memset(I_RenderBuffer, 0, RENDERWIDTH*RENDERHEIGHT);
 	return;

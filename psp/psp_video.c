@@ -39,11 +39,14 @@
 // VRAM: two 32-bit framebuffers (2 x 512 x 272 x 4 = 1.1 MB of the 2 MB),
 // then the 64000-byte copy of the 2D frame, then the 3D layer (up to
 // 480 x 272 = 130560 bytes), then a copy of the outgoing screen for the
-// melt wipe (512 x 272 x 4 = 557056 bytes; 1.87 MB in all).
+// melt wipe (512 x 272 x 4 = 557056 bytes), then the second 3D layer
+// (rendering into VRAM: the CPU draws one while the GPU shows the other;
+// 1.99 MB in all).
 #define FB_BYTES        (BUF_W * SCREEN_H * 4)
 #define TEX_OFFSET      (2 * FB_BYTES)
 #define TEX3D_OFFSET    (TEX_OFFSET + FRAME_W * FRAME_H)
 #define MELT_OFFSET     (TEX3D_OFFSET + SCREEN_W * SCREEN_H)
+#define TEX3D_B_OFFSET  (MELT_OFFSET + BUF_W * SCREEN_H * 4)
 
 // Melt wipe columns: 320/2 classic columns are 2.27 pixels wide on screen,
 // so the 480-pixel screen gets 212 of the same width.
@@ -61,9 +64,28 @@ typedef struct
 } vertex_t;
 
 // The melt alone needs 212 sprites' worth of vertices from the list.
-static unsigned int __attribute__((aligned(16))) gu_list[16384];
+// Two lists: a frame's list may still be running on the GPU while the next
+// frame is drawn and its list built (see Present). gu_list is the one the
+// next list is built in.
+static unsigned int __attribute__((aligned(16))) gu_lists[2][16384];
+static int list_index;
+#define gu_list (gu_lists[list_index])
+
+// The palette as set by Doom, and the copies each list loads from (so a
+// palette change can't reach a frame the GPU is still drawing).
 static unsigned int __attribute__((aligned(16))) clut[256];
 static unsigned int __attribute__((aligned(16))) clut2d[256];
+static unsigned int __attribute__((aligned(16))) clut_gpu[2][256];
+static unsigned int __attribute__((aligned(16))) clut2d_gpu[2][256];
+
+// A frame's list has been submitted and the GPU may still be drawing it.
+// The swap thread waits for the GPU and swaps the buffers as soon as it is
+// done; Present (and anything else that sends the GPU a list) first waits
+// for that (CompletePending).
+static int gpu_pending;
+static SceUID swap_thread = -1, sema_submitted = -1, sema_swapped = -1;
+static volatile int swap_quit;
+static void StartSwapThread(void);
 static unsigned char __attribute__((aligned(16))) side_flat[FLAT_SIZE * FLAT_SIZE];
 
 static unsigned char *frame;
@@ -76,7 +98,16 @@ static int initialized;
 // Native widescreen layers.
 static unsigned char *layer3d;      // NULL: classic mode
 static int layer3d_w, layer3d_h;
-static void *vram_tex3d;
+// The 3D layer's VRAM texture(s). Rendering into VRAM, there are two: the
+// CPU renders into vram_tex3d_buf[tex3d_cpu] while the GPU may still be
+// reading the other one, tex3d_shown, the last one rendered. They only
+// trade places after a frame in which a new 3D view was rendered
+// (layer3d_fresh): the melt wipe presents many frames without one, and
+// flipping for those showed an old view every other frame.
+static void *vram_tex3d_buf[2];
+static int tex3d_cpu, tex3d_shown;
+static int layer3d_fresh;
+#define vram_tex3d (vram_tex3d_buf[tex3d_cpu])
 static int layer3d_in_vram;         // layer3d is vram_tex3d (uncached)
 static int transparent_index = -1;
 static int show3d;
@@ -143,7 +174,9 @@ unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear)
     memset(clut2d, 0, sizeof(clut2d));
 
     vram_tex = (unsigned char *) sceGeEdramGetAddr() + TEX_OFFSET;
-    vram_tex3d = (unsigned char *) sceGeEdramGetAddr() + TEX3D_OFFSET;
+    vram_tex3d_buf[0] = (unsigned char *) sceGeEdramGetAddr() + TEX3D_OFFSET;
+    vram_tex3d_buf[1] = (unsigned char *) sceGeEdramGetAddr() + TEX3D_B_OFFSET;
+    tex3d_cpu = 0;
 
     dest_x = x;
     dest_y = y;
@@ -152,6 +185,7 @@ unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear)
     filter = linear ? GU_LINEAR : GU_NEAREST;
 
     sceGuInit();
+    guSwapBuffersBehaviour(PSP_DISPLAY_SETBUF_NEXTFRAME);
     sceGuStart(GU_DIRECT, gu_list);
     sceGuDrawBuffer(GU_PSM_8888, (void *) 0, BUF_W);
     sceGuDispBuffer(SCREEN_W, SCREEN_H, (void *) FB_BYTES, BUF_W);
@@ -173,6 +207,8 @@ unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear)
     last_swap_vcount = sceDisplayGetVcount();
     draw_offset = 0;
 
+    StartSwapThread();
+
     initialized = 1;
     return frame;
 }
@@ -181,9 +217,9 @@ unsigned char *PSPVideo_VramRenderBuffer(void)
 {
     // 0x40000000: the uncached view of the same memory. CPU writes go
     // straight out (no cache line fetched per pixel, nothing to write back)
-    // and the GPU sees them without a copy.
-    return (unsigned char *) ((unsigned int) sceGeEdramGetAddr()
-                              + TEX3D_OFFSET) + 0x40000000;
+    // and the GPU sees them without a copy. Which of the two buffers this
+    // is changes after each Present that showed the 3D layer.
+    return (unsigned char *) vram_tex3d + 0x40000000;
 }
 
 void PSPVideo_SetRenderLayer(unsigned char *buf, int w, int h,
@@ -191,6 +227,12 @@ void PSPVideo_SetRenderLayer(unsigned char *buf, int w, int h,
 {
     layer3d_in_vram = buf == PSPVideo_VramRenderBuffer();
     layer3d = buf;
+    if (layer3d_in_vram)
+    {
+        // Both buffers start black.
+        memset((unsigned char *) vram_tex3d_buf[0] + 0x40000000, 0, w * h);
+        memset((unsigned char *) vram_tex3d_buf[1] + 0x40000000, 0, w * h);
+    }
     layer3d_w = w;
     layer3d_h = h;
     transparent_index = transparent;
@@ -200,6 +242,7 @@ void PSPVideo_SetRenderLayer(unsigned char *buf, int w, int h,
 void PSPVideo_SetLayers(int show, int row)
 {
     show3d = show;
+    layer3d_fresh = show;
     side_row = row;
 }
 
@@ -210,6 +253,67 @@ void PSPVideo_SetSideFlat(const unsigned char *flat)
         memcpy(side_flat, flat, sizeof(side_flat));
         have_side_flat = 1;
     }
+}
+
+// The submitted frame is drawn: show it from the next vertical blank
+// (PSP_DISPLAY_SETBUF_NEXTFRAME, set at init; pspsdk's default swaps at
+// once, mid-scan, which tears).
+static void FinishFrame(void)
+{
+    sceGuSwapBuffers();
+    last_swap_vcount = sceDisplayGetVcount();
+    draw_offset = draw_offset == 0 ? FB_BYTES : 0;
+}
+
+// Waits for each submitted frame and swaps as soon as the GPU is done, so
+// the swap catches the next vertical blank even while the game thread is
+// busy. Only the game thread builds GU lists, and only after
+// CompletePending, so the two never touch pspsdk's GU state at once.
+static int SwapThread(SceSize args, void *argp)
+{
+    for (;;)
+    {
+        sceKernelWaitSema(sema_submitted, 1, NULL);
+        if (swap_quit)
+        {
+            break;
+        }
+        sceGuSync(GU_SYNC_FINISH, GU_SYNC_WAIT);
+        FinishFrame();
+        sceKernelSignalSema(sema_swapped, 1);
+    }
+    return 0;
+}
+
+static void StartSwapThread(void)
+{
+    sema_submitted = sceKernelCreateSema("VideoSubmitted", 0, 0, 1, NULL);
+    sema_swapped = sceKernelCreateSema("VideoSwapped", 0, 0, 1, NULL);
+    // Above the game thread (0x20) and the audio threads (0x11-0x12 are
+    // higher still): it only wakes to swap.
+    swap_thread = sceKernelCreateThread("VideoSwap", SwapThread, 0x14,
+                                        0x1000, PSP_THREAD_ATTR_USER, NULL);
+    if (sema_submitted < 0 || sema_swapped < 0 || swap_thread < 0
+     || sceKernelStartThread(swap_thread, 0, NULL) < 0)
+    {
+        printf("Video: no swap thread, the CPU waits for the GPU each "
+               "frame\n");
+        swap_thread = -1;
+    }
+}
+
+// Wait until the submitted frame is drawn and swapped (normally long done).
+static void CompletePending(void)
+{
+    if (!gpu_pending)
+    {
+        return;
+    }
+
+    PERF_BEGIN(PERF_GPUWAIT); // PERF-LOG
+    sceKernelWaitSema(sema_swapped, 1, NULL);
+    PERF_END(PERF_GPUWAIT); // PERF-LOG
+    gpu_pending = 0;
 }
 
 static int MeltRandom(void)
@@ -229,6 +333,9 @@ void PSPVideo_MeltStart(void)
     {
         return;
     }
+
+    // The last presented frame must be complete and shown.
+    CompletePending();
 
     // The last presented frame is the outgoing screen: copy it (VRAM to
     // VRAM) before the incoming one is drawn over it.
@@ -435,14 +542,22 @@ void PSPVideo_Present(void)
         return;
     }
 
+    // The previous frame: normally Poll has already shown it; if not, wait
+    // for the GPU now.
+    CompletePending();
+
     PERF_BEGIN(PERF_BLIT); // PERF-LOG
+
+    // This list's own copy of the palette.
+    memcpy(clut_gpu[list_index], clut, sizeof(clut));
+    memcpy(clut2d_gpu[list_index], clut2d, sizeof(clut2d));
 
     // The GPU reads the frames and CLUTs from main memory, not the CPU cache.
     sceKernelDcacheWritebackRange(frame, FRAME_W * FRAME_H);
-    sceKernelDcacheWritebackRange(clut, sizeof(clut));
+    sceKernelDcacheWritebackRange(clut_gpu[list_index], sizeof(clut));
     if (native)
     {
-        sceKernelDcacheWritebackRange(clut2d, sizeof(clut2d));
+        sceKernelDcacheWritebackRange(clut2d_gpu[list_index], sizeof(clut2d));
         sceKernelDcacheWritebackRange(side_flat, sizeof(side_flat));
         if (show3d && !layer3d_in_vram)
         {
@@ -466,6 +581,26 @@ void PSPVideo_Present(void)
     CheckState();
     ++frame_count;
 
+    // First a short list that copies the frames into VRAM, waited for:
+    // Doom draws its next 2D frame (and, rendering into main RAM, the next
+    // 3D view) into the buffers copied here as soon as Present returns.
+    sceGuStart(GU_DIRECT, gu_list);
+
+    // Copy the frames into VRAM as 16-bit "pixels" (same bytes, half width).
+    sceGuCopyImage(GU_PSM_4444, 0, 0, FRAME_W / 2, FRAME_H, FRAME_W / 2,
+                   frame, 0, 0, FRAME_W / 2, vram_tex);
+    if (native && show3d && !layer3d_in_vram)
+    {
+        sceGuCopyImage(GU_PSM_4444, 0, 0, layer3d_w / 2, layer3d_h,
+                       layer3d_w / 2, layer3d, 0, 0, layer3d_w / 2,
+                       vram_tex3d);
+    }
+    sceGuTexSync();
+    sceGuFinish();
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WAIT);
+
+    // Then the drawing, which the GPU does while Doom works on the next
+    // frame.
     sceGuStart(GU_DIRECT, gu_list);
 
     // Re-send all drawing state each frame instead of trusting what was set
@@ -485,17 +620,6 @@ void PSPVideo_Present(void)
     sceGuDisable(GU_LIGHTING);
     sceGuEnable(GU_TEXTURE_2D);
 
-    // Copy the frames into VRAM as 16-bit "pixels" (same bytes, half width).
-    sceGuCopyImage(GU_PSM_4444, 0, 0, FRAME_W / 2, FRAME_H, FRAME_W / 2,
-                   frame, 0, 0, FRAME_W / 2, vram_tex);
-    if (native && show3d && !layer3d_in_vram)
-    {
-        sceGuCopyImage(GU_PSM_4444, 0, 0, layer3d_w / 2, layer3d_h,
-                       layer3d_w / 2, layer3d, 0, 0, layer3d_w / 2,
-                       vram_tex3d);
-    }
-    sceGuTexSync();
-
     sceGuClearColor(0xFF000000);
     sceGuClear(GU_COLOR_BUFFER_BIT);
 
@@ -504,13 +628,17 @@ void PSPVideo_Present(void)
 
     if (native)
     {
-        sceGuClutLoad(256 / 8, clut);
+        sceGuClutLoad(256 / 8, clut_gpu[list_index]);
         sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
 
         // The 3D view, 1:1 over the whole screen.
         if (show3d)
         {
-            sceGuTexImage(0, 512, 512, layer3d_w, vram_tex3d);
+            sceGuTexImage(0, 512, 512, layer3d_w,
+                          layer3d_in_vram
+                            ? vram_tex3d_buf[layer3d_fresh ? tex3d_cpu
+                                                           : tex3d_shown]
+                            : vram_tex3d);
             sceGuTexFilter(GU_NEAREST, GU_NEAREST);
             sceGuTexWrap(GU_CLAMP, GU_CLAMP);
             sceGuTexFlush();
@@ -533,14 +661,14 @@ void PSPVideo_Present(void)
         }
 
         // The 2D layer on top, with the transparent index see-through.
-        sceGuClutLoad(256 / 8, clut2d);
+        sceGuClutLoad(256 / 8, clut2d_gpu[list_index]);
         sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
         sceGuEnable(GU_BLEND);
         sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     }
     else
     {
-        sceGuClutLoad(256 / 8, clut);
+        sceGuClutLoad(256 / 8, clut_gpu[list_index]);
         sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
     }
 
@@ -563,17 +691,32 @@ void PSPVideo_Present(void)
     sceGuFinish();
 
     PERF_END(PERF_COPY); // PERF-LOG
-    PERF_BEGIN(PERF_GPUWAIT); // PERF-LOG
 
-    // Wait for the GPU before Doom starts drawing the next frame into the
-    // buffers it copies from.
-    sceGuSync(0, 0);
+    // No wait here: the GPU draws while Doom goes on, and the swap thread
+    // shows the frame when it is done. The next list is built in the other
+    // buffer, and the next 3D view is rendered into the other VRAM texture
+    // (this one is read by the list just sent).
+    list_index ^= 1;
+    if (native && show3d && layer3d_in_vram && layer3d_fresh)
+    {
+        tex3d_shown = tex3d_cpu;
+        tex3d_cpu ^= 1;
+        layer3d = PSPVideo_VramRenderBuffer();
+    }
+    layer3d_fresh = 0;
 
-    PERF_END(PERF_GPUWAIT); // PERF-LOG
-
-    sceGuSwapBuffers();
-    last_swap_vcount = sceDisplayGetVcount();
-    draw_offset = draw_offset == 0 ? FB_BYTES : 0;
+    if (swap_thread >= 0)
+    {
+        gpu_pending = 1;
+        sceKernelSignalSema(sema_submitted, 1);
+    }
+    else
+    {
+        PERF_BEGIN(PERF_GPUWAIT); // PERF-LOG
+        sceGuSync(GU_SYNC_FINISH, GU_SYNC_WAIT);
+        PERF_END(PERF_GPUWAIT); // PERF-LOG
+        FinishFrame();
+    }
 
     PERF_FRAME(); // PERF-LOG
 }
@@ -582,6 +725,16 @@ void PSPVideo_Shutdown(void)
 {
     if (initialized)
     {
+        CompletePending();
+        if (swap_thread >= 0)
+        {
+            SceUInt timeout = 100 * 1000;
+
+            swap_quit = 1;
+            sceKernelSignalSema(sema_submitted, 1);
+            sceKernelWaitThreadEnd(swap_thread, &timeout);
+            swap_thread = -1;
+        }
         sceGuTerm();
         initialized = 0;
     }

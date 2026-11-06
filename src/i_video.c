@@ -108,6 +108,7 @@ int psp_widescreen = 1;
 // RAM and the GPU copies it each frame.
 int psp_render_vram = 1;
 int psp_render_native = 0;
+void (*I_RenderBufferMoved)(ptrdiff_t delta) = NULL;
 int rendwidth = SCREENWIDTH, rendheight = SCREENHEIGHT;
 pixel_t *I_RenderBuffer = NULL;
 
@@ -812,6 +813,25 @@ void I_FinishUpdate (void)
         }
 
         PSPVideo_Present();
+
+        // Rendering into VRAM, the next 3D view goes into the other of the
+        // two buffers (the GPU may still be reading this one).
+        if (psp_render_native && psp_render_vram)
+        {
+            pixel_t *next = PSPVideo_VramRenderBuffer();
+
+            if (next != I_RenderBuffer)
+            {
+                ptrdiff_t delta = next - I_RenderBuffer;
+
+                I_RenderBuffer = next;
+                if (I_RenderBufferMoved != NULL)
+                {
+                    I_RenderBufferMoved(delta);
+                }
+            }
+        }
+
         V_RestoreDiskBackground();
         return;
     }

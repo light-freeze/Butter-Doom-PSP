@@ -27,8 +27,10 @@ void PSPVideo_SetRenderLayer(unsigned char *buf, int w, int h,
 
 // The render layer's own VRAM (480x272 bytes, uncached), for rendering into
 // directly: pass it to SetRenderLayer and nothing is copied per frame.
-// Safe because Present waits for the GPU to finish before returning, so the
-// GPU never reads it while the next frame is drawn.
+// There are two such buffers: Present returns without waiting for the GPU,
+// which still reads the one just presented, so after each Present that
+// showed the layer this returns the other one (render the next frame
+// there).
 unsigned char *PSPVideo_VramRenderBuffer(void);
 
 // Per frame (native widescreen): whether to show the render layer, and the
