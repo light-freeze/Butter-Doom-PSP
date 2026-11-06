@@ -145,17 +145,17 @@ void HUlib_eraseTextLine(hu_textline_t* l)
     // (because of a recent change back from the automap)
 
     if (!automapactive &&
-	viewwindowx && l->needsupdate)
+	VIEW2D_X && l->needsupdate)
     {
 	lh = SHORT(l->f[0]->height) + 1;
 	for (y=l->y,yoffset=y*SCREENWIDTH ; y<l->y+lh ; y++,yoffset+=SCREENWIDTH)
 	{
-	    if (y < viewwindowy || y >= viewwindowy + viewheight)
+	    if (y < VIEW2D_Y || y >= VIEW2D_Y + VIEW2D_H)
 		R_VideoErase(yoffset, SCREENWIDTH); // erase entire line
 	    else
 	    {
-		R_VideoErase(yoffset, viewwindowx); // erase left border
-		R_VideoErase(yoffset + viewwindowx + viewwidth, viewwindowx);
+		R_VideoErase(yoffset, VIEW2D_X); // erase left border
+		R_VideoErase(yoffset + VIEW2D_X + VIEW2D_VIEWWIDTH, VIEW2D_X);
 		// erase right border
 	    }
 	}

@@ -67,13 +67,17 @@ typedef struct
 //
 fixed_t		pspritescale;
 fixed_t		pspriteiscale;
+#ifdef __PSP__
+fixed_t		pspriteyscale;
+fixed_t		pspriteyiscale;
+#endif
 
 lighttable_t**	spritelights;
 
 // constant arrays
 //  used for psprite clipping and initializing clipping
-short		negonearray[SCREENWIDTH];
-short		screenheightarray[SCREENWIDTH];
+short		negonearray[MAXRENDERWIDTH];
+short		screenheightarray[MAXRENDERWIDTH];
 
 
 //
@@ -292,7 +296,7 @@ void R_InitSprites(const char **namelist)
 {
     int		i;
 	
-    for (i=0 ; i<SCREENWIDTH ; i++)
+    for (i=0 ; i<MAXRENDERWIDTH ; i++)
     {
 	negonearray[i] = -1;
     }
@@ -412,7 +416,13 @@ R_DrawVisSprite
 	dc_translation = translationtables - 256 +
 	    ( (vis->mobjflags & MF_TRANSLATION) >> (MF_TRANSSHIFT-8) );
     }
-	
+#ifdef __PSP__
+    // Vertical step from the vertical scale: in native widescreen it is not
+    // the horizontal one.
+    if (psp_render_native)
+	dc_iscale = FixedDiv(FRACUNIT, vis->scale);
+    else
+#endif
     dc_iscale = abs(vis->xiscale)>>detailshift;
     dc_texturemid = vis->texturemid;
     frac = vis->startfrac;
@@ -541,7 +551,12 @@ void R_ProjectSprite (mobj_t* thing)
     // store information in a vissprite
     vis = R_NewVisSprite ();
     vis->mobjflags = thing->flags;
+#ifdef __PSP__
+    vis->scale = psp_render_native ? FixedDiv(projectiony, tz)
+                                   : xscale<<detailshift;
+#else
     vis->scale = xscale<<detailshift;
+#endif
     vis->gx = thing->x;
     vis->gy = thing->y;
     vis->gz = thing->z;
@@ -586,6 +601,11 @@ void R_ProjectSprite (mobj_t* thing)
     else
     {
 	// diminished light
+#ifdef __PSP__
+	if (psp_render_native)
+	    index = FixedMul(vis->scale, psp_lightscale)>>LIGHTSCALESHIFT;
+	else
+#endif
 	index = xscale>>(LIGHTSCALESHIFT-detailshift);
 
 	if (index >= MAXLIGHTSCALE) 
@@ -687,7 +707,11 @@ void R_DrawPSprite (pspdef_t* psp)
     vis->texturemid = (BASEYCENTER<<FRACBITS)+FRACUNIT/2-(psp->sy-spritetopoffset[lump]);
     vis->x1 = x1 < 0 ? 0 : x1;
     vis->x2 = x2 >= viewwidth ? viewwidth-1 : x2;	
+#ifdef __PSP__
+    vis->scale = pspriteyscale;
+#else
     vis->scale = pspritescale<<detailshift;
+#endif
     
     if (flip)
     {
@@ -835,8 +859,8 @@ void R_SortVisSprites (void)
 void R_DrawSprite (vissprite_t* spr)
 {
     drawseg_t*		ds;
-    short		clipbot[SCREENWIDTH];
-    short		cliptop[SCREENWIDTH];
+    short		clipbot[MAXRENDERWIDTH];
+    short		cliptop[MAXRENDERWIDTH];
     int			x;
     int			r1;
     int			r2;

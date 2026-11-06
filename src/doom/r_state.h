@@ -47,6 +47,24 @@ extern lighttable_t*	colormaps;
 
 extern int		viewwidth;
 extern int		scaledviewwidth;
+
+#ifdef __PSP__
+// The view window in 320x200 2D coordinates, for the border, status bar and
+// HUD code. Equal to viewwindowx/viewwindowy/scaledviewwidth/viewheight in
+// classic mode; in native mode those describe the 3D render buffer instead.
+extern int view2d_x, view2d_y, view2d_w, view2d_h;
+#define VIEW2D_X view2d_x
+#define VIEW2D_Y view2d_y
+#define VIEW2D_W view2d_w
+#define VIEW2D_H view2d_h
+#define VIEW2D_VIEWWIDTH (view2d_w >> detailshift)
+#else
+#define VIEW2D_X viewwindowx
+#define VIEW2D_Y viewwindowy
+#define VIEW2D_W scaledviewwidth
+#define VIEW2D_H viewheight
+#define VIEW2D_VIEWWIDTH viewwidth
+#endif
 extern int		viewheight;
 
 extern int		firstflat;
@@ -106,7 +124,7 @@ extern player_t*	viewplayer;
 extern angle_t		clipangle;
 
 extern int		viewangletox[FINEANGLES/2];
-extern angle_t		xtoviewangle[SCREENWIDTH+1];
+extern angle_t		xtoviewangle[MAXRENDERWIDTH+1];
 //extern fixed_t		finetangent[FINEANGLES/2];
 
 extern fixed_t		rw_distance;

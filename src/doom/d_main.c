@@ -78,6 +78,13 @@
 #ifdef __PSP__
 #include "r_interp.h"
 #endif
+
+#ifdef __PSP__
+#include "psp_video.h"
+
+// Native widescreen: whether this frame drew the 3D view.
+static boolean psp_drew_3d;
+#endif
 #include "psp_perf.h" // PERF-LOG
 
 #include "doom_icon.c"
@@ -190,10 +197,17 @@ boolean D_Display (void)
 	borderdrawcount = 3;
     }
 
+#ifdef __PSP__
+    psp_drew_3d = false;
+#endif
+
     // save the current screen if about to wipe
     if (gamestate != wipegamestate)
     {
 	wipe = true;
+#ifdef __PSP__
+	if (!psp_render_native)
+#endif
 	wipe_StartScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
     }
     else
@@ -210,12 +224,12 @@ boolean D_Display (void)
 	    break;
 	if (automapactive)
 	    AM_Drawer ();
-	if (wipe || (viewheight != SCREENHEIGHT && fullscreen))
+	if (wipe || (VIEW2D_H != SCREENHEIGHT && fullscreen))
 	    redrawsbar = true;
 	if (inhelpscreensstate && !inhelpscreens)
 	    redrawsbar = true;              // just put away the help screen
-	ST_Drawer (viewheight == SCREENHEIGHT, redrawsbar );
-	fullscreen = viewheight == SCREENHEIGHT;
+	ST_Drawer (VIEW2D_H == SCREENHEIGHT, redrawsbar );
+	fullscreen = VIEW2D_H == SCREENHEIGHT;
 	break;
 
       case GS_INTERMISSION:
@@ -245,6 +259,19 @@ boolean D_Display (void)
 #ifdef __PSP__
 	R_InterpEnd();
 #endif
+#ifdef __PSP__
+	if (psp_render_native)
+	{
+	    int y;
+
+	    // The 3D view is in I_RenderBuffer: let it show through the 2D
+	    // layer's view window (HUD text drawn after this stays on top).
+	    for (y = VIEW2D_Y; y < VIEW2D_Y + VIEW2D_H; ++y)
+		memset(I_VideoBuffer + y * SCREENWIDTH + VIEW2D_X,
+		       PSP_TRANSPARENT_INDEX, VIEW2D_W);
+	}
+	psp_drew_3d = true;
+#endif
 	PERF_END(PERF_RENDER); // PERF-LOG
     }
 
@@ -263,7 +290,7 @@ boolean D_Display (void)
     }
 
     // see if the border needs to be updated to the screen
-    if (gamestate == GS_LEVEL && !automapactive && scaledviewwidth != SCREENWIDTH)
+    if (gamestate == GS_LEVEL && !automapactive && VIEW2D_W != SCREENWIDTH)
     {
 	if (menuactive || menuactivestate || !viewactivestate)
 	    borderdrawcount = 3;
@@ -282,6 +309,18 @@ boolean D_Display (void)
         V_DrawMouseSpeedBox(testcontrols_mousespeed);
     }
 
+#ifdef __PSP__
+    if (psp_render_native)
+    {
+	// The 3D view fills the screen, beside the status bar too. In a running
+	// level without it (automap) the screen sides get the border flat.
+	int side_row = (gamestate == GS_LEVEL && gametic && !psp_drew_3d)
+		       ? 0 : -1;
+
+	PSPVideo_SetLayers(psp_drew_3d, side_row);
+    }
+#endif
+
     menuactivestate = menuactive;
     viewactivestate = viewactive;
     inhelpscreensstate = inhelpscreens;
@@ -293,8 +332,8 @@ boolean D_Display (void)
 	if (automapactive)
 	    y = 4;
 	else
-	    y = viewwindowy+4;
-	V_DrawPatchDirect(viewwindowx + (scaledviewwidth - 68) / 2, y,
+	    y = VIEW2D_Y+4;
+	V_DrawPatchDirect(VIEW2D_X + (VIEW2D_W - 68) / 2, y,
                           W_CacheLumpName (DEH_String("M_PAUSE"), PU_CACHE));
     }
 
@@ -309,6 +348,11 @@ boolean D_Display (void)
 static void EnableLoadingDisk(void)
 {
     const char *disk_lump_name;
+
+#ifdef __PSP__
+    // The blue floppy "loading" icon is off on PSP (user request).
+    return;
+#endif
 
     if (show_diskicon)
     {
@@ -438,6 +482,11 @@ void D_RunFrame()
         } while (tics <= 0);
 
         wipestart = nowtime;
+#ifdef __PSP__
+        if (psp_render_native)
+            wipe = !PSPVideo_MeltStep(tics);
+        else
+#endif
         wipe = !wipe_ScreenWipe(wipe_Melt
                                , 0, 0, SCREENWIDTH, SCREENHEIGHT, tics);
         I_UpdateNoBlit ();
@@ -463,6 +512,11 @@ void D_RunFrame()
         {
             PERF_END(PERF_DISPLAY); // PERF-LOG
             // start wipe on this frame
+#ifdef __PSP__
+            if (psp_render_native)
+                PSPVideo_MeltStart();  // captures the outgoing screen
+            else
+#endif
             wipe_EndScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
 
             wipestart = I_GetTime () - 1;

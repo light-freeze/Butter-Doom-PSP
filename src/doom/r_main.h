@@ -44,6 +44,14 @@ extern fixed_t		centerxfrac;
 extern fixed_t		centeryfrac;
 extern fixed_t		projection;
 
+#ifdef __PSP__
+// Native mode: vertical projection (pixels are square, so it differs from
+// the horizontal one), and the factor that maps a vertical scale back to
+// the classic scale the light tables are indexed by (FRACUNIT in classic).
+extern fixed_t		projectiony;
+extern fixed_t		psp_lightscale;
+#endif
+
 extern int		validcount;
 
 extern int		linecount;

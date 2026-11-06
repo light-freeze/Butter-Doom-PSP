@@ -20,6 +20,25 @@ unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear);
 // Set the 256-colour palette used for the next frames.
 void PSPVideo_SetPalette(const SDL_Color *palette);
 
+// Native widescreen: draw buf (w x h, 8-bit, same palette) 1:1 under the 2D
+// frame, whose pixels of palette index `transparent` become see-through.
+void PSPVideo_SetRenderLayer(unsigned char *buf, int w, int h,
+                             int transparent);
+
+// Per frame (native widescreen): whether to show the render layer, and the
+// 2D row (0-199) from which the screen sides beside the 4:3 picture are
+// filled with the border flat (-1: no fill).
+void PSPVideo_SetLayers(int show3d, int side_row);
+
+// The 64x64 border flat used for the side fill.
+void PSPVideo_SetSideFlat(const unsigned char *flat);
+
+// Native widescreen melt wipe over the whole screen: MeltStart captures the
+// frame on screen (the outgoing one); each MeltStep(tics) advances the melt
+// like f_wipe.c's and returns 1 when it is done. Present() draws it on top.
+void PSPVideo_MeltStart(void);
+int PSPVideo_MeltStep(int tics);
+
 // Draw the frame buffer and show it at the next vertical blank.
 void PSPVideo_Present(void);
 

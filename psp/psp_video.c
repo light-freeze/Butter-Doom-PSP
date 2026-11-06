@@ -8,6 +8,12 @@
 // from main RAM across the whole width thrashed the GPU's small texture
 // cache: one 363x272 sprite took ~7.6 ms on a PSP-1001.
 //
+// Native widescreen adds a second layer under the 2D frame: the 3D view,
+// rendered at the full 480x272 into its own 8-bit buffer and drawn 1:1. The
+// 2D frame then uses a second CLUT in which the transparent index has alpha
+// 0, and is alpha-blended on top. Beside the 4:3 2D picture, the screen
+// sides can be filled with the border flat (next to the status bar).
+//
 
 #ifdef __PSP__
 
@@ -30,14 +36,23 @@
 #define SCREEN_H    272
 #define BUF_W       512     // VRAM line stride in pixels
 
-// Two 32-bit buffers: 2 x 512 x 272 x 4 = 1.1 MB of the 2 MB VRAM,
-// then the 64000-byte texture copy of the frame.
-#define FB_BYTES    (BUF_W * SCREEN_H * 4)
-#define TEX_OFFSET  (2 * FB_BYTES)
+// VRAM: two 32-bit framebuffers (2 x 512 x 272 x 4 = 1.1 MB of the 2 MB),
+// then the 64000-byte copy of the 2D frame, then the 3D layer (up to
+// 480 x 272 = 130560 bytes), then a copy of the outgoing screen for the
+// melt wipe (512 x 272 x 4 = 557056 bytes; 1.87 MB in all).
+#define FB_BYTES        (BUF_W * SCREEN_H * 4)
+#define TEX_OFFSET      (2 * FB_BYTES)
+#define TEX3D_OFFSET    (TEX_OFFSET + FRAME_W * FRAME_H)
+#define MELT_OFFSET     (TEX3D_OFFSET + SCREEN_W * SCREEN_H)
 
-// Width in texels of each strip the frame is drawn in.
+// Melt wipe columns: 320/2 classic columns are 2.27 pixels wide on screen,
+// so the 480-pixel screen gets 212 of the same width.
+#define MELT_COLS   212
+
+// Width in texels of each strip a layer is drawn in.
 #define SLICE_W     32
-#define NUM_SLICES  (FRAME_W / SLICE_W)
+
+#define FLAT_SIZE   64
 
 typedef struct
 {
@@ -45,8 +60,11 @@ typedef struct
     float x, y, z;
 } vertex_t;
 
-static unsigned int __attribute__((aligned(16))) gu_list[2048];
+// The melt alone needs 212 sprites' worth of vertices from the list.
+static unsigned int __attribute__((aligned(16))) gu_list[16384];
 static unsigned int __attribute__((aligned(16))) clut[256];
+static unsigned int __attribute__((aligned(16))) clut2d[256];
+static unsigned char __attribute__((aligned(16))) side_flat[FLAT_SIZE * FLAT_SIZE];
 
 static unsigned char *frame;
 static void *vram_tex;
@@ -54,6 +72,21 @@ static int dest_x, dest_y, dest_w, dest_h;
 static int filter;
 static unsigned int last_swap_vcount;
 static int initialized;
+
+// Native widescreen layers.
+static unsigned char *layer3d;      // NULL: classic mode
+static int layer3d_w, layer3d_h;
+static void *vram_tex3d;
+static int transparent_index = -1;
+static int show3d;
+static int side_row = -1;           // 2D row the side fill starts at, -1: none
+static int have_side_flat;
+
+// Melt wipe (native widescreen): per column, how far (in classic 200-row
+// units) the outgoing screen has slid down; negative = not started yet.
+static int melt_active;
+static int melt_y[MELT_COLS];
+static unsigned int melt_rng = 1;
 
 // Which VRAM buffer the GPU draws into next: 0 or FB_BYTES. sceGuSwapBuffers
 // swaps them; we track it to re-send the draw buffer every frame.
@@ -69,18 +102,17 @@ static unsigned int frame_count;
 
 // Log when the GPU's or the display's pixel format is not what we set.
 // The GPU's format register is only set at init by pspsdk; on hardware it
-// once ended up 16-bit while the display stayed 32-bit (two half-size,
-// purple copies of the picture). Present() now re-sends it every frame;
-// this tells us whether, and when, something outside our code changes it.
+// read 565 at frame 0 although init set 8888 (two half-size, purple copies
+// of the picture for a whole run). Present() re-sends it every frame; this
+// tells us whether, and when, something outside our code changes it.
 static void CheckState(void)
 {
     int ge_format = sceGeGetCmd(GE_CMD_FRAMEBUF_PIXEL_FORMAT) & 0x3;
     void *top;
     int width, disp_format;
+    static int lines_logged;
 
     sceDisplayGetFrameBuf(&top, &width, &disp_format, 0);
-
-    static int lines_logged;
 
     if ((ge_format != logged_ge_format || disp_format != logged_disp_format)
      && lines_logged < 20)
@@ -107,8 +139,10 @@ unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear)
     }
     memset(frame, 0, FRAME_W * FRAME_H);
     memset(clut, 0, sizeof(clut));
+    memset(clut2d, 0, sizeof(clut2d));
 
     vram_tex = (unsigned char *) sceGeEdramGetAddr() + TEX_OFFSET;
+    vram_tex3d = (unsigned char *) sceGeEdramGetAddr() + TEX3D_OFFSET;
 
     dest_x = x;
     dest_y = y;
@@ -142,6 +176,161 @@ unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear)
     return frame;
 }
 
+void PSPVideo_SetRenderLayer(unsigned char *buf, int w, int h,
+                             int transparent)
+{
+    layer3d = buf;
+    layer3d_w = w;
+    layer3d_h = h;
+    transparent_index = transparent;
+    clut2d[transparent_index] = 0;
+}
+
+void PSPVideo_SetLayers(int show, int row)
+{
+    show3d = show;
+    side_row = row;
+}
+
+void PSPVideo_SetSideFlat(const unsigned char *flat)
+{
+    if (flat != NULL)
+    {
+        memcpy(side_flat, flat, sizeof(side_flat));
+        have_side_flat = 1;
+    }
+}
+
+static int MeltRandom(void)
+{
+    melt_rng = melt_rng * 1103515245u + 12345u;
+    return (melt_rng >> 16) & 0x7FFF;
+}
+
+// Same column pattern as f_wipe.c's wipe_initMelt, over 212 columns.
+void PSPVideo_MeltStart(void)
+{
+    unsigned char *base = sceGeEdramGetAddr();
+    unsigned int shown = draw_offset == 0 ? FB_BYTES : 0;
+    int i;
+
+    if (!initialized)
+    {
+        return;
+    }
+
+    // The last presented frame is the outgoing screen: copy it (VRAM to
+    // VRAM) before the incoming one is drawn over it.
+    sceGuStart(GU_DIRECT, gu_list);
+    sceGuCopyImage(GU_PSM_8888, 0, 0, SCREEN_W, SCREEN_H, BUF_W,
+                   base + shown, 0, 0, BUF_W, base + MELT_OFFSET);
+    sceGuTexSync();
+    sceGuFinish();
+    sceGuSync(0, 0);
+
+    melt_y[0] = -(MeltRandom() % 16);
+    for (i = 1; i < MELT_COLS; ++i)
+    {
+        melt_y[i] = melt_y[i - 1] + (MeltRandom() % 3) - 1;
+        if (melt_y[i] > 0)
+        {
+            melt_y[i] = 0;
+        }
+        else if (melt_y[i] == -16)
+        {
+            melt_y[i] = -15;
+        }
+    }
+
+    melt_active = 1;
+}
+
+// Same motion as f_wipe.c's wipe_doMelt. Returns 1 when the wipe is done.
+int PSPVideo_MeltStep(int tics)
+{
+    int done = 1;
+    int i;
+
+    while (tics-- > 0)
+    {
+        for (i = 0; i < MELT_COLS; ++i)
+        {
+            if (melt_y[i] < 0)
+            {
+                ++melt_y[i];
+                done = 0;
+            }
+            else if (melt_y[i] < FRAME_H)
+            {
+                int dy = melt_y[i] < 16 ? melt_y[i] + 1 : 8;
+
+                if (melt_y[i] + dy >= FRAME_H)
+                {
+                    dy = FRAME_H - melt_y[i];
+                }
+                melt_y[i] += dy;
+                done = 0;
+            }
+        }
+    }
+
+    if (done)
+    {
+        melt_active = 0;
+    }
+
+    return done;
+}
+
+// Draw the outgoing screen's columns slid down by their melt offsets.
+static void DrawMelt(void)
+{
+    vertex_t *v = sceGuGetMemory(MELT_COLS * 2 * sizeof(vertex_t));
+    float sy = (float) dest_h / FRAME_H;
+    int n = 0;
+    int i;
+
+    sceGuDisable(GU_BLEND);
+    sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+    sceGuTexImage(0, 512, 512, BUF_W,
+                  (unsigned char *) sceGeEdramGetAddr() + MELT_OFFSET);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuTexFlush();
+
+    for (i = 0; i < MELT_COLS; ++i)
+    {
+        float shift = melt_y[i] > 0 ? melt_y[i] * sy : 0.0f;
+        float x0 = (float) (i * SCREEN_W / MELT_COLS);
+        float x1 = (float) ((i + 1) * SCREEN_W / MELT_COLS);
+
+        if (shift >= SCREEN_H)
+        {
+            continue;
+        }
+
+        v[n].u = x0;
+        v[n].v = 0.0f;
+        v[n].x = x0;
+        v[n].y = shift;
+        v[n].z = 0.0f;
+        v[n + 1].u = x1;
+        v[n + 1].v = SCREEN_H - shift;
+        v[n + 1].x = x1;
+        v[n + 1].y = (float) SCREEN_H;
+        v[n + 1].z = 0.0f;
+        n += 2;
+    }
+
+    if (n > 0)
+    {
+        sceGuDrawArray(GU_SPRITES,
+                       GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                       n, 0, v);
+    }
+}
+
 void PSPVideo_SetPalette(const SDL_Color *palette)
 {
     int i;
@@ -153,13 +342,82 @@ void PSPVideo_SetPalette(const SDL_Color *palette)
                 | ((unsigned int) palette[i].b << 16)
                 | ((unsigned int) palette[i].g << 8)
                 | (unsigned int) palette[i].r;
+        clut2d[i] = clut[i];
     }
+
+    // Fully transparent black: with linear filtering, edges next to it
+    // fade instead of picking up a colour.
+    if (transparent_index >= 0)
+    {
+        clut2d[transparent_index] = 0;
+    }
+}
+
+// Draw a w x h T8 texture (already set up) to the screen rectangle
+// (x, y, sw, sh) in strips of SLICE_W texels.
+static void DrawStrips(int w, int h, float x, float y, float sw, float sh)
+{
+    int slices = (w + SLICE_W - 1) / SLICE_W;
+    vertex_t *v = sceGuGetMemory(slices * 2 * sizeof(vertex_t));
+    int i;
+
+    for (i = 0; i < slices; ++i)
+    {
+        vertex_t *s = &v[i * 2];
+        float u0 = (float) (i * SLICE_W);
+        float u1 = (float) ((i + 1) * SLICE_W < w ? (i + 1) * SLICE_W : w);
+
+        s[0].u = u0;
+        s[0].v = 0.0f;
+        s[0].x = x + u0 * sw / w;
+        s[0].y = y;
+        s[0].z = 0.0f;
+        s[1].u = u1;
+        s[1].v = (float) h;
+        s[1].x = x + u1 * sw / w;
+        s[1].y = y + sh;
+        s[1].z = 0.0f;
+    }
+
+    sceGuDrawArray(GU_SPRITES,
+                   GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                   slices * 2, 0, v);
+}
+
+// Tile the border flat over the screen rectangle (x0, y0)-(x1, y1), scaled
+// like the 2D picture and aligned with its tiling.
+static void DrawSideFill(float x0, float y0, float x1, float y1)
+{
+    vertex_t *v;
+    float sx = (float) dest_w / FRAME_W;
+    float sy = (float) dest_h / FRAME_H;
+    // Keep texture coordinates positive: the pattern repeats every 64.
+    float bias = 8.0f * FLAT_SIZE;
+
+    if (x1 <= x0 || y1 <= y0)
+    {
+        return;
+    }
+
+    v = sceGuGetMemory(2 * sizeof(vertex_t));
+    v[0].u = (x0 - dest_x) / sx + bias;
+    v[0].v = (y0 - dest_y) / sy + bias;
+    v[0].x = x0;
+    v[0].y = y0;
+    v[0].z = 0.0f;
+    v[1].u = (x1 - dest_x) / sx + bias;
+    v[1].v = (y1 - dest_y) / sy + bias;
+    v[1].x = x1;
+    v[1].y = y1;
+    v[1].z = 0.0f;
+    sceGuDrawArray(GU_SPRITES,
+                   GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                   2, 0, v);
 }
 
 void PSPVideo_Present(void)
 {
-    vertex_t *v;
-    int i;
+    int native = layer3d != NULL;
 
     if (!initialized)
     {
@@ -168,9 +426,18 @@ void PSPVideo_Present(void)
 
     PERF_BEGIN(PERF_BLIT); // PERF-LOG
 
-    // The GPU reads the frame and CLUT from main memory, not the CPU cache.
+    // The GPU reads the frames and CLUTs from main memory, not the CPU cache.
     sceKernelDcacheWritebackRange(frame, FRAME_W * FRAME_H);
     sceKernelDcacheWritebackRange(clut, sizeof(clut));
+    if (native)
+    {
+        sceKernelDcacheWritebackRange(clut2d, sizeof(clut2d));
+        sceKernelDcacheWritebackRange(side_flat, sizeof(side_flat));
+        if (show3d)
+        {
+            sceKernelDcacheWritebackRange(layer3d, layer3d_w * layer3d_h);
+        }
+    }
 
     PERF_END(PERF_BLIT); // PERF-LOG
     PERF_BEGIN(PERF_PRESENT); // PERF-LOG
@@ -207,47 +474,80 @@ void PSPVideo_Present(void)
     sceGuDisable(GU_LIGHTING);
     sceGuEnable(GU_TEXTURE_2D);
 
-    // Copy the frame into VRAM as 160x200 16-bit "pixels" (same bytes).
+    // Copy the frames into VRAM as 16-bit "pixels" (same bytes, half width).
     sceGuCopyImage(GU_PSM_4444, 0, 0, FRAME_W / 2, FRAME_H, FRAME_W / 2,
                    frame, 0, 0, FRAME_W / 2, vram_tex);
+    if (native && show3d)
+    {
+        sceGuCopyImage(GU_PSM_4444, 0, 0, layer3d_w / 2, layer3d_h,
+                       layer3d_w / 2, layer3d, 0, 0, layer3d_w / 2,
+                       vram_tex3d);
+    }
     sceGuTexSync();
 
     sceGuClearColor(0xFF000000);
     sceGuClear(GU_COLOR_BUFFER_BIT);
 
-    sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
-    sceGuClutLoad(256 / 8, clut);
-
     sceGuTexMode(GU_PSM_T8, 0, 0, 0);
+    sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
+
+    if (native)
+    {
+        sceGuClutLoad(256 / 8, clut);
+        sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+
+        // The 3D view, 1:1 over the whole screen.
+        if (show3d)
+        {
+            sceGuTexImage(0, 512, 512, layer3d_w, vram_tex3d);
+            sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+            sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+            sceGuTexFlush();
+            DrawStrips(layer3d_w, layer3d_h, 0.0f, 0.0f,
+                       (float) layer3d_w, (float) layer3d_h);
+        }
+
+        // The border flat beside the 4:3 picture.
+        if (side_row >= 0 && have_side_flat)
+        {
+            float top = dest_y + (float) side_row * dest_h / FRAME_H;
+
+            sceGuTexImage(0, FLAT_SIZE, FLAT_SIZE, FLAT_SIZE, side_flat);
+            sceGuTexFilter(filter, filter);
+            sceGuTexWrap(GU_REPEAT, GU_REPEAT);
+            sceGuTexFlush();
+            DrawSideFill(0.0f, top, (float) dest_x, (float) SCREEN_H);
+            DrawSideFill((float) (dest_x + dest_w), top, (float) SCREEN_W,
+                         (float) SCREEN_H);
+        }
+
+        // The 2D layer on top, with the transparent index see-through.
+        sceGuClutLoad(256 / 8, clut2d);
+        sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
+        sceGuEnable(GU_BLEND);
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    }
+    else
+    {
+        sceGuClutLoad(256 / 8, clut);
+        sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    }
+
     // A 512x256 texture whose rows are 320 bytes apart; only the top-left
     // 320x200 is sampled.
     sceGuTexImage(0, 512, 256, FRAME_W, vram_tex);
-    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
     sceGuTexFilter(filter, filter);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
     sceGuTexFlush();   // same address every frame: drop cached texels
+    DrawStrips(FRAME_W, FRAME_H, (float) dest_x, (float) dest_y,
+               (float) dest_w, (float) dest_h);
 
-    v = sceGuGetMemory(NUM_SLICES * 2 * sizeof(vertex_t));
-    for (i = 0; i < NUM_SLICES; ++i)
+    sceGuDisable(GU_BLEND);
+
+    if (melt_active)
     {
-        vertex_t *s = &v[i * 2];
-        float u0 = (float) (i * SLICE_W);
-        float u1 = (float) ((i + 1) * SLICE_W);
-
-        s[0].u = u0;
-        s[0].v = 0.0f;
-        s[0].x = dest_x + u0 * dest_w / FRAME_W;
-        s[0].y = (float) dest_y;
-        s[0].z = 0.0f;
-        s[1].u = u1;
-        s[1].v = (float) FRAME_H;
-        s[1].x = dest_x + u1 * dest_w / FRAME_W;
-        s[1].y = (float) (dest_y + dest_h);
-        s[1].z = 0.0f;
+        DrawMelt();
     }
-    sceGuDrawArray(GU_SPRITES,
-                   GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
-                   NUM_SLICES * 2, 0, v);
 
     sceGuFinish();
 
@@ -255,7 +555,7 @@ void PSPVideo_Present(void)
     PERF_BEGIN(PERF_GPUWAIT); // PERF-LOG
 
     // Wait for the GPU before Doom starts drawing the next frame into the
-    // buffer it copies from.
+    // buffers it copies from.
     sceGuSync(0, 0);
 
     PERF_END(PERF_GPUWAIT); // PERF-LOG

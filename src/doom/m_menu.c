@@ -61,6 +61,14 @@
 
 #include "m_menu.h"
 
+#ifdef __PSP__
+#include "i_video.h"
+
+// Native widescreen ignores the screen size, so the Options menu drops
+// "Screen Size" and its slider row (M_Init, M_DrawOptions).
+static boolean psp_no_screensize;
+#endif
+
 
 //
 // defaulted values
@@ -971,6 +979,16 @@ void M_DrawOptions(void)
     V_DrawPatchDirect(OptionsDef.x + 120, OptionsDef.y + LINEHEIGHT * messages,
                       W_CacheLumpName(DEH_String(msgNames[showMessages]),
                                       PU_CACHE));
+
+#ifdef __PSP__
+    if (psp_no_screensize)
+    {
+	// Two rows up: Screen Size and its slider are gone.
+	M_DrawThermo(OptionsDef.x, OptionsDef.y + LINEHEIGHT * (mousesens - 2 + 1),
+		     10, mouseSensitivity);
+	return;
+    }
+#endif
 
     M_DrawThermo(OptionsDef.x, OptionsDef.y + LINEHEIGHT * (mousesens + 1),
 		 10, mouseSensitivity);
@@ -2085,6 +2103,21 @@ void M_Init (void)
     whichSkull = 0;
     skullAnimCounter = 10;
     screenSize = screenblocks - 3;
+
+#ifdef __PSP__
+    if (psp_widescreen == 1 && psp_native_video)
+    {
+	int i;
+
+	// Remove "Screen Size" and the slider row below it.
+	for (i = scrnsize; i + 2 < opt_end; ++i)
+	{
+	    OptionsMenu[i] = OptionsMenu[i + 2];
+	}
+	OptionsDef.numitems = opt_end - 2;
+	psp_no_screensize = true;
+    }
+#endif
     messageToPrint = 0;
     messageString = NULL;
     messageLastMenuActive = menuactive;

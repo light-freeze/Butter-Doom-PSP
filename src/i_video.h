@@ -91,6 +91,35 @@ extern int psp_uncapped_fps;
 #endif
 extern pixel_t *I_VideoBuffer;
 
+#ifdef __PSP__
+// psp_widescreen 1 ("native"): the 3D view is rendered into its own buffer
+// at the PSP's full 480x272 (I_RenderBuffer, RENDERWIDTH x RENDERHEIGHT) and
+// psp/psp_video.c composites the 320x200 2D layer over it. Otherwise the
+// renderer draws into I_VideoBuffer as usual and RENDERWIDTH/HEIGHT are
+// SCREENWIDTH/HEIGHT.
+#define MAXRENDERWIDTH  480
+#define MAXRENDERHEIGHT 272
+extern int psp_widescreen;
+extern int psp_native_video;
+extern int psp_render_native;
+extern int rendwidth, rendheight;
+extern pixel_t *I_RenderBuffer;
+#define RENDERWIDTH  rendwidth
+#define RENDERHEIGHT rendheight
+
+// Where the classic 320x200 picture sits on the 480x272 screen.
+extern int psp_classic_x, psp_classic_w, psp_classic_h;
+
+// 2D palette index shown as transparent over the 3D view in native mode:
+// pure magenta, unused by every graphic in DOOM.WAD and DOOM2.WAD.
+#define PSP_TRANSPARENT_INDEX 251
+#else
+#define MAXRENDERWIDTH  SCREENWIDTH
+#define MAXRENDERHEIGHT SCREENHEIGHT
+#define RENDERWIDTH  SCREENWIDTH
+#define RENDERHEIGHT SCREENHEIGHT
+#endif
+
 extern int screen_width;
 extern int screen_height;
 extern int fullscreen;

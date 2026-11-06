@@ -47,6 +47,10 @@
 #include "v_video.h"
 #include "w_wad.h"
 #include "z_zone.h"
+
+#ifdef __PSP__
+#include <malloc.h>
+#endif
 #include "psp_perf.h" // PERF-LOG
 
 // Pixel format of the 32-bit screen texture. The PSP renderer has no native
@@ -92,6 +96,19 @@ int psp_native_video = 1;
 // 1: draw up to 60 frames a second, interpolated between game tics
 // (src/doom/r_interp.c). 0: one frame per tic (35 fps), as in vanilla.
 int psp_uncapped_fps = 1;
+#endif
+
+#ifdef __PSP__
+// 1 (default): native widescreen, the 3D view rendered at the PSP's full
+// 480x272 under the 4:3 2D layer (needs psp_native_video). 0: the classic
+// 4:3 picture.
+int psp_widescreen = 1;
+int psp_render_native = 0;
+int rendwidth = SCREENWIDTH, rendheight = SCREENHEIGHT;
+pixel_t *I_RenderBuffer = NULL;
+
+// Where the classic picture sits on the screen (PSP_ComputeDestRect).
+int psp_classic_x = 58, psp_classic_w = 363, psp_classic_h = 272;
 #endif
 
 static SDL_Rect blit_rect = {
@@ -1288,6 +1305,10 @@ static void PSP_ComputeDestRect(int out_w, int out_h)
     psp_dest_rect.x = (out_w - psp_dest_rect.w) / 2;
     psp_dest_rect.y = (out_h - psp_dest_rect.h) / 2;
 
+    psp_classic_x = psp_dest_rect.x;
+    psp_classic_w = psp_dest_rect.w;
+    psp_classic_h = psp_dest_rect.h;
+
     printf("Video: %dx%d picture at %d,%d on a %dx%d screen, %s\n",
            psp_dest_rect.w, psp_dest_rect.h, psp_dest_rect.x,
            psp_dest_rect.y, out_w, out_h,
@@ -1570,6 +1591,25 @@ void I_InitGraphics(void)
             I_Error("I_InitGraphics: no memory for the frame buffer");
         }
 
+        if (psp_widescreen == 1)
+        {
+            // The 3D view gets its own full-resolution buffer, drawn by
+            // the GPU under the 2D layer (see i_video.h).
+            I_RenderBuffer = memalign(64, MAXRENDERWIDTH * MAXRENDERHEIGHT);
+            if (I_RenderBuffer == NULL)
+            {
+                I_Error("I_InitGraphics: no memory for the render buffer");
+            }
+            memset(I_RenderBuffer, 0, MAXRENDERWIDTH * MAXRENDERHEIGHT);
+            rendwidth = MAXRENDERWIDTH;
+            rendheight = MAXRENDERHEIGHT;
+            psp_render_native = 1;
+            PSPVideo_SetRenderLayer(I_RenderBuffer, rendwidth, rendheight,
+                                    PSP_TRANSPARENT_INDEX);
+            printf("Video: native widescreen, 3D view rendered at %dx%d\n",
+                   rendwidth, rendheight);
+        }
+
         nomouse = true;
 
         doompal = W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE);
@@ -1667,6 +1707,7 @@ void I_BindVideoVariables(void)
 #ifdef __PSP__
     M_BindIntVariable("psp_native_video",          &psp_native_video);
     M_BindIntVariable("psp_uncapped_fps",          &psp_uncapped_fps);
+    M_BindIntVariable("psp_widescreen",            &psp_widescreen);
 #endif
     M_BindIntVariable("use_mouse",                 &usemouse);
     M_BindIntVariable("fullscreen",                &fullscreen);

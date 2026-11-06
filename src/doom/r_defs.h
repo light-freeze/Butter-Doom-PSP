@@ -423,6 +423,13 @@ typedef struct
 
 
 
+#ifdef __PSP__
+typedef unsigned short visplane_row_t;
+#define VISPLANE_EMPTY 0xffff
+#else
+#define VISPLANE_EMPTY 0xff
+#endif
+
 //
 // Now what is a visplane, anyway?
 // 
@@ -436,15 +443,34 @@ typedef struct
   
   // leave pads for [minx-1]/[maxx+1]
   
+#ifdef __PSP__
+  // Rows go past 255 in native widescreen (272 rows), so they are 16-bit
+  // on PSP, as in Crispy Doom. Byte rows wrapped from row 256 on: floors
+  // and ceilings there were never drawn (hall-of-mirrors smearing), then
+  // R_MapPlane's range check stopped the game.
+  visplane_row_t	pad1;
+#else
   byte		pad1;
+#endif
   // Here lies the rub for all
   //  dynamic resize/change of resolution.
-  byte		top[SCREENWIDTH];
+#ifdef __PSP__
+  visplane_row_t	top[MAXRENDERWIDTH];
+  visplane_row_t	pad2;
+  visplane_row_t	pad3;
+#else
+  byte		top[MAXRENDERWIDTH];
   byte		pad2;
   byte		pad3;
+#endif
   // See above.
-  byte		bottom[SCREENWIDTH];
+#ifdef __PSP__
+  visplane_row_t	bottom[MAXRENDERWIDTH];
+  visplane_row_t	pad4;
+#else
+  byte		bottom[MAXRENDERWIDTH];
   byte		pad4;
+#endif
 
 } visplane_t;
 

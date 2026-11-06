@@ -30,8 +30,8 @@ extern vissprite_t	vsprsortedhead;
 
 // Constant arrays used for psprite clipping
 //  and initializing clipping.
-extern short		negonearray[SCREENWIDTH];
-extern short		screenheightarray[SCREENWIDTH];
+extern short		negonearray[MAXRENDERWIDTH];
+extern short		screenheightarray[MAXRENDERWIDTH];
 
 // vars for R_DrawMaskedColumn
 extern short*		mfloorclip;
@@ -41,6 +41,11 @@ extern fixed_t		sprtopscreen;
 
 extern fixed_t		pspritescale;
 extern fixed_t		pspriteiscale;
+#ifdef __PSP__
+// Vertical weapon/sky scale (pspritescale << detailshift in classic).
+extern fixed_t		pspriteyscale;
+extern fixed_t		pspriteyiscale;
+#endif
 
 
 void R_DrawMaskedColumn (column_t* column);

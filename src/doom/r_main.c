@@ -59,6 +59,17 @@ fixed_t			centerxfrac;
 fixed_t			centeryfrac;
 fixed_t			projection;
 
+#ifdef __PSP__
+fixed_t			projectiony;
+fixed_t			psp_lightscale = FRACUNIT;
+int			view2d_x, view2d_y, view2d_w, view2d_h;
+
+// Native mode: where the 3D view window sits in I_RenderBuffer.
+static int		psp_viewwindowx, psp_viewwindowy;
+int			R_PSPViewWindowX(void) { return psp_viewwindowx; }
+int			R_PSPViewWindowY(void) { return psp_viewwindowy; }
+#endif
+
 // just for profiling purposes
 int			framecount;	
 
@@ -94,7 +105,7 @@ int			viewangletox[FINEANGLES/2];
 // The xtoviewangleangle[] table maps a screen pixel
 // to the lowest viewangle that maps back to x ranges
 // from clipangle to -clipangle.
-angle_t			xtoviewangle[SCREENWIDTH+1];
+angle_t			xtoviewangle[MAXRENDERWIDTH+1];
 
 lighttable_t*		scalelight[LIGHTLEVELS][MAXLIGHTSCALE];
 lighttable_t*		scalelightfixed[MAXLIGHTSCALE];
@@ -478,6 +489,11 @@ fixed_t R_ScaleFromGlobalAngle (angle_t visangle)
     // both sines are allways positive
     sinea = finesine[anglea>>ANGLETOFINESHIFT];	
     sineb = finesine[angleb>>ANGLETOFINESHIFT];
+#ifdef __PSP__
+    if (psp_render_native)
+	num = FixedMul(projectiony,sineb);
+    else
+#endif
     num = FixedMul(projection,sineb)<<detailshift;
     den = FixedMul(rw_distance,sinea);
 
@@ -549,7 +565,13 @@ void R_InitTextureMapping (void)
     //
     // Calc focallength
     //  so FIELDOFVIEW angles covers SCREENWIDTH.
+#ifdef __PSP__
+    // projection == centerxfrac in vanilla; in native widescreen the view
+    // is wider than the 90-degree width, so they differ.
+    focallength = FixedDiv (projection,
+#else
     focallength = FixedDiv (centerxfrac,
+#endif
 			    finetangent[FINEANGLES/4+FIELDOFVIEW/2] );
 	
     for (i=0 ; i<FINEANGLES/2 ; i++)
@@ -660,6 +682,56 @@ R_SetViewSize
 }
 
 
+#ifdef __PSP__
+//
+// PSP_NativeViewSize
+// Native widescreen: size the 3D view for the full 480x272 screen.
+//
+// Always the status-bar layout (the menu's Screen Size option is removed in
+// this mode, see m_menu.c): the 3D view fills all 480x272, with its horizon
+// and the weapon placed as in the classic full-width view above the status
+// bar. The 2D layer draws the status bar over the bottom centre, so the
+// world shows beside it. The classic picture maps to the screen like the
+// 2D layer: 320 columns -> psp_classic_w pixels, 200 rows -> psp_classic_h.
+// The full 480 columns widen the horizontal field of view; the scale (and
+// so the vertical field of view) stays that of the classic picture.
+//
+static void PSP_NativeViewSize(void)
+{
+    fixed_t sx = FixedDiv(psp_classic_w << FRACBITS, SCREENWIDTH << FRACBITS);
+    fixed_t sy = FixedDiv(psp_classic_h << FRACBITS, SCREENHEIGHT << FRACBITS);
+    // The classic full-width view above the 32-row status bar.
+    int cw = SCREENWIDTH;
+    int ch = SCREENHEIGHT - 32;
+
+    view2d_w = cw;
+    view2d_h = ch;
+    view2d_x = 0;
+    view2d_y = 0;
+
+    scaledviewwidth = RENDERWIDTH;
+    viewheight = RENDERHEIGHT;
+    psp_viewwindowx = 0;
+    psp_viewwindowy = 0;
+
+    detailshift = setdetail;
+    viewwidth = scaledviewwidth>>detailshift;
+
+    // Horizon where the classic view has it (row 84 of 168), not in the
+    // middle of the taller buffer.
+    centery = (FixedMul((ch/2) << FRACBITS, sy) + FRACUNIT/2) >> FRACBITS;
+    centerx = viewwidth/2;
+    centerxfrac = centerx<<FRACBITS;
+    centeryfrac = centery<<FRACBITS;
+
+    // Classic projection is half the classic window width; scale it to the
+    // screen separately in each direction.
+    projection = FixedMul((cw/2) << FRACBITS, sx) >> detailshift;
+    projectiony = FixedMul((cw/2) << FRACBITS, sy);
+    psp_lightscale = FixedDiv((cw/2) << FRACBITS, projectiony);
+}
+#endif
+
 //
 // R_ExecuteSetViewSize
 //
@@ -673,7 +745,14 @@ void R_ExecuteSetViewSize (void)
     int		startmap; 	
 
     setsizeneeded = false;
-
+#ifdef __PSP__
+    if (psp_render_native)
+    {
+	PSP_NativeViewSize();
+    }
+    else
+#endif
+    {
     if (setblocks == 11)
     {
 	scaledviewwidth = SCREENWIDTH;
@@ -684,15 +763,20 @@ void R_ExecuteSetViewSize (void)
 	scaledviewwidth = setblocks*32;
 	viewheight = (setblocks*168/10)&~7;
     }
-    
+
     detailshift = setdetail;
     viewwidth = scaledviewwidth>>detailshift;
-	
+
     centery = viewheight/2;
     centerx = viewwidth/2;
     centerxfrac = centerx<<FRACBITS;
     centeryfrac = centery<<FRACBITS;
     projection = centerxfrac;
+#ifdef __PSP__
+    projectiony = projection<<detailshift;
+    psp_lightscale = FRACUNIT;
+#endif
+    }
 
     if (!detailshift)
     {
@@ -710,12 +794,40 @@ void R_ExecuteSetViewSize (void)
     }
 
     R_InitBuffer (scaledviewwidth, viewheight);
+#ifdef __PSP__
+    if (!psp_render_native)
+    {
+	// Classic: the 2D view window is the 3D one.
+	view2d_x = viewwindowx;
+	view2d_y = viewwindowy;
+	view2d_w = scaledviewwidth;
+	view2d_h = viewheight;
+    }
+#endif
 	
     R_InitTextureMapping ();
     
     // psprite scales
+#ifdef __PSP__
+    if (psp_render_native)
+    {
+	// The weapon art is drawn for a 320-wide screen: 160 is its half width.
+	pspritescale = FixedDiv(projection, (SCREENWIDTH/2)<<FRACBITS);
+	pspriteiscale = FixedDiv(FRACUNIT, pspritescale);
+	pspriteyscale = FixedDiv(projectiony, (SCREENWIDTH/2)<<FRACBITS);
+	pspriteyiscale = FixedDiv(FRACUNIT, pspriteyscale);
+    }
+    else
+    {
+	pspritescale = FRACUNIT*viewwidth/SCREENWIDTH;
+	pspriteiscale = FRACUNIT*SCREENWIDTH/viewwidth;
+	pspriteyscale = pspritescale<<detailshift;
+	pspriteyiscale = pspriteiscale>>detailshift;
+    }
+#else
     pspritescale = FRACUNIT*viewwidth/SCREENWIDTH;
     pspriteiscale = FRACUNIT*SCREENWIDTH/viewwidth;
+#endif
     
     // thing clipping
     for (i=0 ; i<viewwidth ; i++)
@@ -726,6 +838,12 @@ void R_ExecuteSetViewSize (void)
     {
 	dy = ((i-viewheight/2)<<FRACBITS)+FRACUNIT/2;
 	dy = abs(dy);
+#ifdef __PSP__
+	if (psp_render_native)
+	    yslope[i] = FixedDiv (projectiony,
+				  abs(((i-centery)<<FRACBITS)+FRACUNIT/2));
+	else
+#endif
 	yslope[i] = FixedDiv ( (viewwidth<<detailshift)/2*FRACUNIT, dy);
     }
 	
@@ -742,7 +860,13 @@ void R_ExecuteSetViewSize (void)
 	startmap = ((LIGHTLEVELS-1-i)*2)*NUMCOLORMAPS/LIGHTLEVELS;
 	for (j=0 ; j<MAXLIGHTSCALE ; j++)
 	{
+#ifdef __PSP__
+	    // Light is indexed by the classic scale (see psp_lightscale), so
+	    // use the classic window width here too.
+	    level = startmap - j*SCREENWIDTH/view2d_w/DISTMAP;
+#else
 	    level = startmap - j*SCREENWIDTH/(viewwidth<<detailshift)/DISTMAP;
+#endif
 	    
 	    if (level < 0)
 		level = 0;

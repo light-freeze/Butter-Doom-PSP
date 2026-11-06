@@ -807,6 +807,13 @@ static default_t extra_defaults_list[] =
     //
 
     CONFIG_VARIABLE_INT(psp_uncapped_fps),
+
+    //!
+    // 1 (the default): native widescreen, the 3D view rendered at the
+    // PSP's full 480x272 resolution. 0: the classic 4:3 picture.
+    //
+
+    CONFIG_VARIABLE_INT(psp_widescreen),
 #endif
 
     //!

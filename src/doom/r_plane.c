@@ -49,7 +49,7 @@ visplane_t*		floorplane;
 visplane_t*		ceilingplane;
 
 // ?
-#define MAXOPENINGS	SCREENWIDTH*64
+#define MAXOPENINGS	MAXRENDERWIDTH*64
 short			openings[MAXOPENINGS];
 short*			lastopening;
 
@@ -59,15 +59,15 @@ short*			lastopening;
 //  floorclip starts out SCREENHEIGHT
 //  ceilingclip starts out -1
 //
-short			floorclip[SCREENWIDTH];
-short			ceilingclip[SCREENWIDTH];
+short			floorclip[MAXRENDERWIDTH];
+short			ceilingclip[MAXRENDERWIDTH];
 
 //
 // spanstart holds the start of a plane span
 // initialized to 0 at start
 //
-int			spanstart[SCREENHEIGHT];
-int			spanstop[SCREENHEIGHT];
+int			spanstart[MAXRENDERHEIGHT];
+int			spanstop[MAXRENDERHEIGHT];
 
 //
 // texture mapping
@@ -75,15 +75,15 @@ int			spanstop[SCREENHEIGHT];
 lighttable_t**		planezlight;
 fixed_t			planeheight;
 
-fixed_t			yslope[SCREENHEIGHT];
-fixed_t			distscale[SCREENWIDTH];
+fixed_t			yslope[MAXRENDERHEIGHT];
+fixed_t			distscale[MAXRENDERWIDTH];
 fixed_t			basexscale;
 fixed_t			baseyscale;
 
-fixed_t			cachedheight[SCREENHEIGHT];
-fixed_t			cacheddistance[SCREENHEIGHT];
-fixed_t			cachedxstep[SCREENHEIGHT];
-fixed_t			cachedystep[SCREENHEIGHT];
+fixed_t			cachedheight[MAXRENDERHEIGHT];
+fixed_t			cacheddistance[MAXRENDERHEIGHT];
+fixed_t			cachedxstep[MAXRENDERHEIGHT];
+fixed_t			cachedystep[MAXRENDERHEIGHT];
 
 
 
@@ -197,8 +197,15 @@ void R_ClearPlanes (void)
     angle = (viewangle-ANG90)>>ANGLETOFINESHIFT;
 	
     // scale will be unit scale at SCREENWIDTH/2 distance
+#ifdef __PSP__
+    // Per-pixel step uses the horizontal focal length, which is centerxfrac
+    // in vanilla but not in native widescreen.
+    basexscale = FixedDiv (finecosine[angle],projection);
+    baseyscale = -FixedDiv (finesine[angle],projection);
+#else
     basexscale = FixedDiv (finecosine[angle],centerxfrac);
     baseyscale = -FixedDiv (finesine[angle],centerxfrac);
+#endif
 }
 
 
@@ -243,7 +250,7 @@ R_FindPlane
     check->height = height;
     check->picnum = picnum;
     check->lightlevel = lightlevel;
-    check->minx = SCREENWIDTH;
+    check->minx = RENDERWIDTH;
     check->maxx = -1;
     
     memset (check->top,0xff,sizeof(check->top));
@@ -290,7 +297,7 @@ R_CheckPlane
     }
 
     for (x=intrl ; x<= intrh ; x++)
-	if (pl->top[x] != 0xff)
+	if (pl->top[x] != VISPLANE_EMPTY)
 	    break;
 
     if (x > intrh)
@@ -392,7 +399,11 @@ void R_DrawPlanes (void)
 	// sky flat
 	if (pl->picnum == skyflatnum)
 	{
+#ifdef __PSP__
+	    dc_iscale = pspriteyiscale;
+#else
 	    dc_iscale = pspriteiscale>>detailshift;
+#endif
 	    
 	    // Sky is allways drawn full bright,
 	    //  i.e. colormaps[0] is used.
@@ -431,8 +442,8 @@ void R_DrawPlanes (void)
 
 	planezlight = zlight[light];
 
-	pl->top[pl->maxx+1] = 0xff;
-	pl->top[pl->minx-1] = 0xff;
+	pl->top[pl->maxx+1] = VISPLANE_EMPTY;
+	pl->top[pl->minx-1] = VISPLANE_EMPTY;
 		
 	stop = pl->maxx + 1;
 

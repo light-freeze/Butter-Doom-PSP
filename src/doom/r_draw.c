@@ -30,6 +30,10 @@
 
 #include "r_local.h"
 
+#ifdef __PSP__
+#include "psp_video.h"
+#endif
+
 // Needs access to LFB (guess what).
 #include "v_video.h"
 
@@ -113,9 +117,9 @@ void R_DrawColumn (void)
 	return; 
 				 
 #ifdef RANGECHECK 
-    if ((unsigned)dc_x >= SCREENWIDTH
+    if ((unsigned)dc_x >= RENDERWIDTH
 	|| dc_yl < 0
-	|| dc_yh >= SCREENHEIGHT) 
+	|| dc_yh >= RENDERHEIGHT) 
 	I_Error ("R_DrawColumn: %i to %i at %i", dc_yl, dc_yh, dc_x); 
 #endif 
 
@@ -138,7 +142,7 @@ void R_DrawColumn (void)
 	//  using a lighting/special effects LUT.
 	*dest = dc_colormap[dc_source[(frac>>FRACBITS)&127]];
 	
-	dest += SCREENWIDTH; 
+	dest += RENDERWIDTH; 
 	frac += fracstep;
 	
     } while (count--); 
@@ -178,26 +182,26 @@ void R_DrawColumn (void)
     while (count >= 8) 
     { 
 	dest[0] = colormap[source[frac>>25]]; 
-	dest[SCREENWIDTH] = colormap[source[(frac+fracstep)>>25]]; 
-	dest[SCREENWIDTH*2] = colormap[source[(frac+fracstep2)>>25]]; 
-	dest[SCREENWIDTH*3] = colormap[source[(frac+fracstep3)>>25]];
+	dest[RENDERWIDTH] = colormap[source[(frac+fracstep)>>25]]; 
+	dest[RENDERWIDTH*2] = colormap[source[(frac+fracstep2)>>25]]; 
+	dest[RENDERWIDTH*3] = colormap[source[(frac+fracstep3)>>25]];
 	
 	frac += fracstep4; 
 
-	dest[SCREENWIDTH*4] = colormap[source[frac>>25]]; 
-	dest[SCREENWIDTH*5] = colormap[source[(frac+fracstep)>>25]]; 
-	dest[SCREENWIDTH*6] = colormap[source[(frac+fracstep2)>>25]]; 
-	dest[SCREENWIDTH*7] = colormap[source[(frac+fracstep3)>>25]]; 
+	dest[RENDERWIDTH*4] = colormap[source[frac>>25]]; 
+	dest[RENDERWIDTH*5] = colormap[source[(frac+fracstep)>>25]]; 
+	dest[RENDERWIDTH*6] = colormap[source[(frac+fracstep2)>>25]]; 
+	dest[RENDERWIDTH*7] = colormap[source[(frac+fracstep3)>>25]]; 
 
 	frac += fracstep4; 
-	dest += SCREENWIDTH*8; 
+	dest += RENDERWIDTH*8; 
 	count -= 8;
     } 
 	
     while (count > 0)
     { 
 	*dest = colormap[source[frac>>25]]; 
-	dest += SCREENWIDTH; 
+	dest += RENDERWIDTH; 
 	frac += fracstep; 
 	count--;
     } 
@@ -221,9 +225,9 @@ void R_DrawColumnLow (void)
 	return; 
 				 
 #ifdef RANGECHECK 
-    if ((unsigned)dc_x >= SCREENWIDTH
+    if ((unsigned)dc_x >= RENDERWIDTH
 	|| dc_yl < 0
-	|| dc_yh >= SCREENHEIGHT)
+	|| dc_yh >= RENDERHEIGHT)
     {
 	
 	I_Error ("R_DrawColumn: %i to %i at %i", dc_yl, dc_yh, dc_x);
@@ -243,8 +247,8 @@ void R_DrawColumnLow (void)
     {
 	// Hack. Does not work corretly.
 	*dest2 = *dest = dc_colormap[dc_source[(frac>>FRACBITS)&127]];
-	dest += SCREENWIDTH;
-	dest2 += SCREENWIDTH;
+	dest += RENDERWIDTH;
+	dest2 += RENDERWIDTH;
 	frac += fracstep; 
 
     } while (count--);
@@ -255,7 +259,15 @@ void R_DrawColumnLow (void)
 // Spectre/Invisibility.
 //
 #define FUZZTABLE		50 
+#ifdef __PSP__
+// The render buffer stride isn't constant on PSP: the table holds +-1 and
+// is multiplied by FUZZSTRIDE where used.
+#define FUZZOFF	1
+#define FUZZSTRIDE RENDERWIDTH
+#else
 #define FUZZOFF	(SCREENWIDTH)
+#define FUZZSTRIDE 1
+#endif
 
 
 int	fuzzoffset[FUZZTABLE] =
@@ -300,8 +312,8 @@ void R_DrawFuzzColumn (void)
 	return; 
 
 #ifdef RANGECHECK 
-    if ((unsigned)dc_x >= SCREENWIDTH
-	|| dc_yl < 0 || dc_yh >= SCREENHEIGHT)
+    if ((unsigned)dc_x >= RENDERWIDTH
+	|| dc_yl < 0 || dc_yh >= RENDERHEIGHT)
     {
 	I_Error ("R_DrawFuzzColumn: %i to %i at %i",
 		 dc_yl, dc_yh, dc_x);
@@ -319,13 +331,13 @@ void R_DrawFuzzColumn (void)
 	//  a pixel that is either one column
 	//  left or right of the current one.
 	// Add index from colormap to index.
-	*dest = colormaps[6*256+dest[fuzzoffset[fuzzpos]]]; 
+	*dest = colormaps[6*256+dest[fuzzoffset[fuzzpos] * FUZZSTRIDE]]; 
 
 	// Clamp table lookup index.
 	if (++fuzzpos == FUZZTABLE) 
 	    fuzzpos = 0;
 	
-	dest += SCREENWIDTH;
+	dest += RENDERWIDTH;
     } while (count--); 
 } 
 
@@ -357,8 +369,8 @@ void R_DrawFuzzColumnLow (void)
     x = dc_x << 1;
     
 #ifdef RANGECHECK 
-    if ((unsigned)x >= SCREENWIDTH
-	|| dc_yl < 0 || dc_yh >= SCREENHEIGHT)
+    if ((unsigned)x >= RENDERWIDTH
+	|| dc_yl < 0 || dc_yh >= RENDERHEIGHT)
     {
 	I_Error ("R_DrawFuzzColumn: %i to %i at %i",
 		 dc_yl, dc_yh, dc_x);
@@ -377,15 +389,15 @@ void R_DrawFuzzColumnLow (void)
 	//  a pixel that is either one column
 	//  left or right of the current one.
 	// Add index from colormap to index.
-	*dest = colormaps[6*256+dest[fuzzoffset[fuzzpos]]]; 
-	*dest2 = colormaps[6*256+dest2[fuzzoffset[fuzzpos]]]; 
+	*dest = colormaps[6*256+dest[fuzzoffset[fuzzpos] * FUZZSTRIDE]]; 
+	*dest2 = colormaps[6*256+dest2[fuzzoffset[fuzzpos] * FUZZSTRIDE]]; 
 
 	// Clamp table lookup index.
 	if (++fuzzpos == FUZZTABLE) 
 	    fuzzpos = 0;
 	
-	dest += SCREENWIDTH;
-	dest2 += SCREENWIDTH;
+	dest += RENDERWIDTH;
+	dest2 += RENDERWIDTH;
     } while (count--); 
 } 
  
@@ -417,9 +429,9 @@ void R_DrawTranslatedColumn (void)
 	return; 
 				 
 #ifdef RANGECHECK 
-    if ((unsigned)dc_x >= SCREENWIDTH
+    if ((unsigned)dc_x >= RENDERWIDTH
 	|| dc_yl < 0
-	|| dc_yh >= SCREENHEIGHT)
+	|| dc_yh >= RENDERHEIGHT)
     {
 	I_Error ( "R_DrawColumn: %i to %i at %i",
 		  dc_yl, dc_yh, dc_x);
@@ -443,7 +455,7 @@ void R_DrawTranslatedColumn (void)
 	// Thus the "green" ramp of the player 0 sprite
 	//  is mapped to gray, red, black/indigo. 
 	*dest = dc_colormap[dc_translation[dc_source[frac>>FRACBITS]]];
-	dest += SCREENWIDTH;
+	dest += RENDERWIDTH;
 	
 	frac += fracstep; 
     } while (count--); 
@@ -466,9 +478,9 @@ void R_DrawTranslatedColumnLow (void)
     x = dc_x << 1;
 				 
 #ifdef RANGECHECK 
-    if ((unsigned)x >= SCREENWIDTH
+    if ((unsigned)x >= RENDERWIDTH
 	|| dc_yl < 0
-	|| dc_yh >= SCREENHEIGHT)
+	|| dc_yh >= RENDERHEIGHT)
     {
 	I_Error ( "R_DrawColumn: %i to %i at %i",
 		  dc_yl, dc_yh, x);
@@ -494,8 +506,8 @@ void R_DrawTranslatedColumnLow (void)
 	//  is mapped to gray, red, black/indigo. 
 	*dest = dc_colormap[dc_translation[dc_source[frac>>FRACBITS]]];
 	*dest2 = dc_colormap[dc_translation[dc_source[frac>>FRACBITS]]];
-	dest += SCREENWIDTH;
-	dest2 += SCREENWIDTH;
+	dest += RENDERWIDTH;
+	dest2 += RENDERWIDTH;
 	
 	frac += fracstep; 
     } while (count--); 
@@ -582,8 +594,8 @@ void R_DrawSpan (void)
 #ifdef RANGECHECK
     if (ds_x2 < ds_x1
 	|| ds_x1<0
-	|| ds_x2>=SCREENWIDTH
-	|| (unsigned)ds_y>SCREENHEIGHT)
+	|| ds_x2>=RENDERWIDTH
+	|| (unsigned)ds_y>RENDERHEIGHT)
     {
 	I_Error( "R_DrawSpan: %i to %i at %i",
 		 ds_x1,ds_x2,ds_y);
@@ -711,8 +723,8 @@ void R_DrawSpanLow (void)
 #ifdef RANGECHECK
     if (ds_x2 < ds_x1
 	|| ds_x1<0
-	|| ds_x2>=SCREENWIDTH
-	|| (unsigned)ds_y>SCREENHEIGHT)
+	|| ds_x2>=RENDERWIDTH
+	|| (unsigned)ds_y>RENDERHEIGHT)
     {
 	I_Error( "R_DrawSpan: %i to %i at %i",
 		 ds_x1,ds_x2,ds_y);
@@ -764,6 +776,23 @@ R_InitBuffer
 { 
     int		i; 
 
+
+#ifdef __PSP__
+    if (psp_render_native)
+    {
+	extern int R_PSPViewWindowX(void), R_PSPViewWindowY(void);
+
+	viewwindowx = R_PSPViewWindowX();
+	viewwindowy = R_PSPViewWindowY();
+	for (i=0 ; i<width ; i++)
+	    columnofs[i] = viewwindowx + i;
+	for (i=0 ; i<height ; i++)
+	    ylookup[i] = I_RenderBuffer + (i+viewwindowy)*RENDERWIDTH;
+	// Outside a reduced window the buffer must stay black.
+	memset(I_RenderBuffer, 0, RENDERWIDTH*RENDERHEIGHT);
+	return;
+    }
+#endif
     // Handle resize,
     //  e.g. smaller view windows
     //  with border and/or status bar.
@@ -812,7 +841,12 @@ void R_FillBackScreen (void)
     // If we are running full screen, there is no need to do any of this,
     // and the background buffer can be freed if it was previously in use.
 
-    if (scaledviewwidth == SCREENWIDTH)
+#ifdef __PSP__
+    PSPVideo_SetSideFlat(W_CacheLumpName(gamemode == commercial ? name2 : name1,
+                                         PU_CACHE));
+#endif
+
+    if (VIEW2D_W == SCREENWIDTH)
     {
         if (background_buffer != NULL)
         {
@@ -860,36 +894,36 @@ void R_FillBackScreen (void)
 
     patch = W_CacheLumpName(DEH_String("brdr_t"),PU_CACHE);
 
-    for (x=0 ; x<scaledviewwidth ; x+=8)
-	V_DrawPatch(viewwindowx+x, viewwindowy-8, patch);
+    for (x=0 ; x<VIEW2D_W ; x+=8)
+	V_DrawPatch(VIEW2D_X+x, VIEW2D_Y-8, patch);
     patch = W_CacheLumpName(DEH_String("brdr_b"),PU_CACHE);
 
-    for (x=0 ; x<scaledviewwidth ; x+=8)
-	V_DrawPatch(viewwindowx+x, viewwindowy+viewheight, patch);
+    for (x=0 ; x<VIEW2D_W ; x+=8)
+	V_DrawPatch(VIEW2D_X+x, VIEW2D_Y+VIEW2D_H, patch);
     patch = W_CacheLumpName(DEH_String("brdr_l"),PU_CACHE);
 
-    for (y=0 ; y<viewheight ; y+=8)
-	V_DrawPatch(viewwindowx-8, viewwindowy+y, patch);
+    for (y=0 ; y<VIEW2D_H ; y+=8)
+	V_DrawPatch(VIEW2D_X-8, VIEW2D_Y+y, patch);
     patch = W_CacheLumpName(DEH_String("brdr_r"),PU_CACHE);
 
-    for (y=0 ; y<viewheight ; y+=8)
-	V_DrawPatch(viewwindowx+scaledviewwidth, viewwindowy+y, patch);
+    for (y=0 ; y<VIEW2D_H ; y+=8)
+	V_DrawPatch(VIEW2D_X+VIEW2D_W, VIEW2D_Y+y, patch);
 
     // Draw beveled edge. 
-    V_DrawPatch(viewwindowx-8,
-                viewwindowy-8,
+    V_DrawPatch(VIEW2D_X-8,
+                VIEW2D_Y-8,
                 W_CacheLumpName(DEH_String("brdr_tl"),PU_CACHE));
     
-    V_DrawPatch(viewwindowx+scaledviewwidth,
-                viewwindowy-8,
+    V_DrawPatch(VIEW2D_X+VIEW2D_W,
+                VIEW2D_Y-8,
                 W_CacheLumpName(DEH_String("brdr_tr"),PU_CACHE));
     
-    V_DrawPatch(viewwindowx-8,
-                viewwindowy+viewheight,
+    V_DrawPatch(VIEW2D_X-8,
+                VIEW2D_Y+VIEW2D_H,
                 W_CacheLumpName(DEH_String("brdr_bl"),PU_CACHE));
     
-    V_DrawPatch(viewwindowx+scaledviewwidth,
-                viewwindowy+viewheight,
+    V_DrawPatch(VIEW2D_X+VIEW2D_W,
+                VIEW2D_Y+VIEW2D_H,
                 W_CacheLumpName(DEH_String("brdr_br"),PU_CACHE));
 
     V_RestoreBuffer();
@@ -929,24 +963,24 @@ void R_DrawViewBorder (void)
     int		ofs;
     int		i; 
  
-    if (scaledviewwidth == SCREENWIDTH) 
+    if (VIEW2D_W == SCREENWIDTH) 
 	return; 
   
-    top = ((SCREENHEIGHT-SBARHEIGHT)-viewheight)/2; 
-    side = (SCREENWIDTH-scaledviewwidth)/2; 
+    top = ((SCREENHEIGHT-SBARHEIGHT)-VIEW2D_H)/2; 
+    side = (SCREENWIDTH-VIEW2D_W)/2; 
  
     // copy top and one line of left side 
     R_VideoErase (0, top*SCREENWIDTH+side); 
  
     // copy one line of right side and bottom 
-    ofs = (viewheight+top)*SCREENWIDTH-side; 
+    ofs = (VIEW2D_H+top)*SCREENWIDTH-side; 
     R_VideoErase (ofs, top*SCREENWIDTH+side); 
  
     // copy sides using wraparound 
     ofs = top*SCREENWIDTH + SCREENWIDTH-side; 
     side <<= 1;
     
-    for (i=1 ; i<viewheight ; i++) 
+    for (i=1 ; i<VIEW2D_H ; i++) 
     { 
 	R_VideoErase (ofs, side); 
 	ofs += SCREENWIDTH; 
