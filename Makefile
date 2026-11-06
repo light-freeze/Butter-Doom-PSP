@@ -24,7 +24,7 @@ TXT_OBJS = $(patsubst %.c,%.o,$(wildcard textscreen/*.c))
 OPL_OBJS = opl/opl.o opl/opl_queue.o opl/opl_sdl.o opl/opl_timer.o opl/opl3.o
 PCS_OBJS = pcsound/pcsound.o pcsound/pcsound_sdl.o
 
-OBJS = psp/psp_platform.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
+OBJS = psp/psp_platform.o psp/psp_video.o psp/psp_mp3music.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
 
 INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
 
@@ -32,6 +32,9 @@ INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
 CFLAGS = -O2 -G0 -std=gnu99 -Wall -Wno-unused-variable -Wno-unused-but-set-variable \
          -Wno-unused-function -Wno-format-truncation -Wno-stringop-truncation \
          -DDISABLE_SDL2NET=1 -D_REENTRANT
+CFLAGS += -DDOOMPSP_PERF   # PERF-LOG: temporary performance logging, see psp/psp_perf.h
+OBJS += psp/psp_perf.o     # PERF-LOG
+
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS  = $(CFLAGS)
 
@@ -39,7 +42,7 @@ LIBDIR  =
 LDFLAGS =
 LIBS = -lSDL2_mixer -lvorbisfile -lvorbis -logg -lmodplug -lstdc++ \
        -lSDL2 -lGL -lpspvram -lpspaudio -lpspvfpu -lpspdisplay -lpspgu -lpspge \
-       -lpsphprm -lpspctrl -lpsppower -lpsputility -lpsprtc -lm
+       -lpsphprm -lpspctrl -lpsppower -lpspmp3 -lpsputility -lpsprtc -lm
 
 EXTRA_TARGETS   = EBOOT.PBP
 PSP_EBOOT_TITLE = Chocolate Doom

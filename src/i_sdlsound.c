@@ -630,6 +630,36 @@ static boolean ExpandSoundData_SDL(sfxinfo_t *sfxinfo,
 
     chunk = &snd->chunk;
 
+#ifdef __PSP__
+    // SDL_ConvertAudio's resampler took 0.6-2.6 s per sound on the PSP
+    // (45 s to precache, and multi-second stalls when an evicted sound was
+    // converted again in play). Linear interpolation in 16.16 fixed point
+    // instead: 8-bit unsigned mono -> 16-bit stereo at the mixer rate.
+    if (mixer_format == AUDIO_S16SYS && mixer_channels == 2)
+    {
+        Sint16 *out = (Sint16 *) chunk->abuf;
+        uint32_t count = chunk->alen / 4;
+        uint32_t step = (uint32_t) (((uint64_t) samplerate << 16) / mixer_freq);
+        uint32_t pos = 0;
+        uint32_t i;
+
+        for (i = 0; i < count; ++i)
+        {
+            uint32_t s = pos >> 16;
+            int a = data[s] - 128;
+            int b = (s + 1 < (uint32_t) length) ? data[s + 1] - 128 : a;
+            // (pos >> 8) & 0xFF: the fraction in 1/256ths, so the result
+            // stays inside an int and is already scaled to 16 bits.
+            int v = a * 256 + (b - a) * (int) ((pos >> 8) & 0xFF);
+
+            out[i * 2] = out[i * 2 + 1] = (Sint16) v;
+            pos += step;
+        }
+
+        return true;
+    }
+#endif
+
     // If we can, use the standard / optimized SDL conversion routines.
 
     if (samplerate <= mixer_freq
@@ -718,6 +748,8 @@ static boolean ExpandSoundData_SDL(sfxinfo_t *sfxinfo,
 // Load and convert a sound effect
 // Returns true if successful
 
+#include "psp_perf.h" // PERF-LOG
+
 static boolean CacheSFX(sfxinfo_t *sfxinfo)
 {
     int lumpnum;
@@ -769,10 +801,13 @@ static boolean CacheSFX(sfxinfo_t *sfxinfo)
 
     // Sample rate conversion
 
+    PERF_BEGIN(PERF_SFXEXPAND); // PERF-LOG
     if (!ExpandSoundData(sfxinfo, data + 8, samplerate, length))
     {
+        PERF_END(PERF_SFXEXPAND); // PERF-LOG
         return false;
     }
+    PERF_END(PERF_SFXEXPAND); // PERF-LOG
 
 #ifdef DEBUG_DUMP_WAVS
     {

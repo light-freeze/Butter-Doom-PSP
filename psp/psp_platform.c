@@ -14,8 +14,10 @@
 #include <pspdisplay.h>
 #include <pspiofilemgr.h>
 #include <pspkernel.h>
+#include <psppower.h>
 
 #include "psp_platform.h"
+#include "psp_perf.h"   // PERF-LOG
 
 // We provide main() ourselves (SDL_MAIN_HANDLED in i_main.c), so the module
 // header normally supplied by libSDL2main lives here.
@@ -70,6 +72,11 @@ static int LogWrite(void *cookie, const char *buf, int n)
     }
 
     return n;
+}
+
+void PSP_LogAppend(const char *buf, int len)
+{
+    LogWrite(NULL, buf, len);
 }
 
 static void InitLog(void)
@@ -127,6 +134,14 @@ void PSP_Init(int argc, char **argv)
     }
 
     InitLog();
+
+    // Homebrew starts at 222 MHz; Doom needs the full 333.
+    if (scePowerSetClockFrequency(333, 333, 166) < 0)
+    {
+        printf("PSP_Init: failed to set 333 MHz\n");
+    }
+
+    PERF_INIT();   // PERF-LOG
 }
 
 void PSP_Trace(const char *step)

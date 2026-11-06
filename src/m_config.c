@@ -792,6 +792,15 @@ static default_t extra_defaults_list[] =
 
     CONFIG_VARIABLE_INT(force_software_renderer),
 
+#ifdef __PSP__
+    //!
+    // If non-zero (the default), draw with the PSP's GPU directly from the
+    // 8-bit frame. If zero, use the SDL renderer instead.
+    //
+
+    CONFIG_VARIABLE_INT(psp_native_video),
+#endif
+
     //!
     // Maximum number of pixels to use for intermediate scaling buffer.
     // More pixels mean that the screen can be rendered more precisely,

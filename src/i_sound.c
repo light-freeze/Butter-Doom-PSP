@@ -31,6 +31,14 @@
 
 #include "SDL_mixer.h"
 
+#ifdef __PSP__
+#include "psp_mp3music.h"
+
+// True if the hardware MP3 module started; MP3 pack files then play there.
+static boolean psp_mp3_active = false;
+#endif
+#include "psp_perf.h" // PERF-LOG
+
 #endif  // DISABLE_SDL2MIXER
 
 
@@ -62,7 +70,12 @@ char *snd_musiccmd = "";
 
 int snd_pitchshift = -1;
 
+#ifdef __PSP__
+// No OPL on the PSP (see I_InitSound): SDL_mixer plays music pack files.
+int snd_musicdevice = SNDDEVICE_GENMIDI;
+#else
 int snd_musicdevice = SNDDEVICE_SB;
+#endif
 int snd_sfxdevice = SNDDEVICE_SB;
 
 // Low-level sound and music modules we are using
@@ -245,18 +258,33 @@ void I_InitSound(GameMission_t mission)
 
     // Initialize the sound and music subsystems.
 
+#ifdef __PSP__
+    // The OPL emulator generates every output sample on the CPU, even when
+    // an OGG is playing, and starved the game thread on hardware. Use the
+    // SDL_mixer module instead (no MIDI on the PSP: music pack files only),
+    // also when an older config file still asks for OPL.
+    if (snd_musicdevice == SNDDEVICE_SB || snd_musicdevice == SNDDEVICE_ADLIB)
+    {
+        printf("I_InitSound: OPL music is not supported on the PSP, "
+               "using music packs only.\n");
+        snd_musicdevice = SNDDEVICE_GENMIDI;
+    }
+#endif
+
     if (!nosound && !screensaver_mode)
     {
         // This is kind of a hack. If native MIDI is enabled, set up
         // the TIMIDITY_CFG environment variable here before SDL_mixer
         // is opened.
 
+#ifndef __PSP__
         if (!nomusic
          && (snd_musicdevice == SNDDEVICE_GENMIDI
           || snd_musicdevice == SNDDEVICE_GUS))
         {
             I_InitTimidityConfig();
         }
+#endif
 
         if (!nosfx)
         {
@@ -274,6 +302,13 @@ void I_InitSound(GameMission_t mission)
         {
             music_packs_active = music_pack_module.Init();
         }
+
+#ifdef __PSP__
+        if (music_packs_active)
+        {
+            psp_mp3_active = music_psp_mp3_module.Init();
+        }
+#endif
     }
 }
 
@@ -283,6 +318,13 @@ void I_ShutdownSound(void)
     {
         sound_module->Shutdown();
     }
+
+#ifdef __PSP__
+    if (psp_mp3_active)
+    {
+        music_psp_mp3_module.Shutdown();
+    }
+#endif
 
     if (music_packs_active)
     {
@@ -410,6 +452,12 @@ void I_SetMusicVolume(int volume)
         {
             music_pack_module.SetMusicVolume(volume);
         }
+#ifdef __PSP__
+        if (psp_mp3_active)
+        {
+            music_psp_mp3_module.SetMusicVolume(volume);
+        }
+#endif
     }
 }
 
@@ -435,6 +483,21 @@ void *I_RegisterSong(void *data, int len)
     // valid substitution for this track. If there is, we set the
     // active_music_module pointer to the music pack module for the
     // duration of this particular track.
+#ifdef __PSP__
+    // MP3 pack files play on the hardware decoder.
+    if (psp_mp3_active)
+    {
+        void *handle;
+
+        handle = music_psp_mp3_module.RegisterSong(data, len);
+        if (handle != NULL)
+        {
+            active_music_module = &music_psp_mp3_module;
+            return handle;
+        }
+    }
+#endif
+
     if (music_packs_active)
     {
         void *handle;
@@ -448,6 +511,7 @@ void *I_RegisterSong(void *data, int len)
     }
 
     // No substitution for this track, so use the main module.
+    PERF_PRINTF("[perf] music: no substitute file for this song, using the base music module\n"); // PERF-LOG
     active_music_module = music_module;
     if (active_music_module != NULL)
     {

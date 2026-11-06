@@ -76,9 +76,19 @@ void W_CloseFile(wad_file_t *wad)
     wad->file_class->CloseFile(wad);
 }
 
+#include "psp_perf.h" // PERF-LOG
+
 size_t W_Read(wad_file_t *wad, unsigned int offset,
               void *buffer, size_t buffer_len)
 {
+#ifdef DOOMPSP_PERF // PERF-LOG
+    size_t perf_result; // PERF-LOG
+    PERF_BEGIN(PERF_WADREAD); // PERF-LOG
+    perf_result = wad->file_class->Read(wad, offset, buffer, buffer_len); // PERF-LOG
+    PERF_END(PERF_WADREAD); // PERF-LOG
+    PERF_ADD_BYTES(PERF_WADREAD, buffer_len); // PERF-LOG
+    return perf_result; // PERF-LOG
+#endif // PERF-LOG
     return wad->file_class->Read(wad, offset, buffer, buffer_len);
 }
 

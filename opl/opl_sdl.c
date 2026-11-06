@@ -34,6 +34,7 @@
 #include "opl_internal.h"
 
 #include "opl_queue.h"
+#include "psp_perf.h" // PERF-LOG
 
 
 #ifndef DISABLE_SDL2MIXER
@@ -171,7 +172,9 @@ static void FillBuffer(uint8_t *buffer, unsigned int nsamples)
 
     // OPL output is generated into temporary buffer and then mixed
     // (to avoid overflows etc.)
+    PERF_BEGIN(PERF_OPL); // PERF-LOG
     OPL3_GenerateStream(&opl_chip, (int16_t *) mix_buffer, nsamples);
+    PERF_END(PERF_OPL); // PERF-LOG
     SDL_MixAudioFormat(buffer, mix_buffer, AUDIO_S16SYS, nsamples * 4,
                        SDL_MIX_MAXVOLUME);
 }

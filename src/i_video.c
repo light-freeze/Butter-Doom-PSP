@@ -47,6 +47,7 @@
 #include "v_video.h"
 #include "w_wad.h"
 #include "z_zone.h"
+#include "psp_perf.h" // PERF-LOG
 
 // Pixel format of the 32-bit screen texture. The PSP renderer has no native
 // ARGB8888 textures (SDL would convert every frame), but has ABGR8888.
@@ -77,6 +78,17 @@ static SDL_Surface *screenbuffer = NULL;
 static SDL_Surface *argbbuffer = NULL;
 static SDL_Texture *texture = NULL;
 static SDL_Texture *texture_upscaled = NULL;
+
+#ifdef __PSP__
+#include "psp_video.h"
+
+// Where the 320x200 frame goes on the 480x272 screen (PSP_ComputeDestRect).
+static SDL_Rect psp_dest_rect = { 0, 0, 480, 272 };
+
+// 1: draw with the GPU directly from the 8-bit frame (psp/psp_video.c).
+// 0: the SDL renderer path, kept as a fallback (set in default.cfg).
+int psp_native_video = 1;
+#endif
 
 static SDL_Rect blit_rect = {
     0,
@@ -280,6 +292,15 @@ static void SetShowCursor(boolean show)
 
 void I_ShutdownGraphics(void)
 {
+#ifdef __PSP__
+    if (initialized && psp_native_video)
+    {
+        PSPVideo_Shutdown();
+        initialized = false;
+        return;
+    }
+#endif
+
     if (initialized)
     {
         SetShowCursor(true);
@@ -495,6 +516,7 @@ void I_StartTic (void)
         return;
     }
 
+    PERF_BEGIN(PERF_EVENTS); // PERF-LOG
     I_GetEvent();
 
     if (usemouse && !nomouse && window_focused)
@@ -506,6 +528,7 @@ void I_StartTic (void)
     {
         I_UpdateJoystick();
     }
+    PERF_END(PERF_EVENTS); // PERF-LOG
 }
 
 
@@ -752,6 +775,23 @@ void I_FinishUpdate (void)
         }
     }
 
+#ifdef __PSP__
+    if (psp_native_video)
+    {
+        V_DrawDiskIcon();
+
+        if (palette_to_set)
+        {
+            PSPVideo_SetPalette(palette);
+            palette_to_set = false;
+        }
+
+        PSPVideo_Present();
+        V_RestoreDiskBackground();
+        return;
+    }
+#endif
+
     UpdateGrab();
 
 #if 0 // SDL2-TODO
@@ -799,13 +839,16 @@ void I_FinishUpdate (void)
     // 32-bit RGBA buffer and update the intermediate texture with the
     // contents of the RGBA buffer.
 
+    PERF_BEGIN(PERF_BLIT); // PERF-LOG
     SDL_LockTexture(texture, &blit_rect, &argbbuffer->pixels,
                     &argbbuffer->pitch);
     SDL_LowerBlit(screenbuffer, &blit_rect, argbbuffer, &blit_rect);
     SDL_UnlockTexture(texture);
+    PERF_END(PERF_BLIT); // PERF-LOG
 
     // Make sure the pillarboxes are kept clear each frame.
 
+    PERF_BEGIN(PERF_COPY); // PERF-LOG
     SDL_RenderClear(renderer);
 
     if (smooth_pixel_scaling && !force_software_renderer
@@ -824,13 +867,22 @@ void I_FinishUpdate (void)
     else
     {
         SDL_SetRenderTarget(renderer, NULL);
+#ifdef __PSP__
+        SDL_RenderCopy(renderer, texture, NULL, &psp_dest_rect);
+#else
         SDL_RenderCopy(renderer, texture, NULL, NULL);
+#endif
     }
 
 
+    PERF_END(PERF_COPY); // PERF-LOG
+
     // Draw!
 
+    PERF_BEGIN(PERF_PRESENT); // PERF-LOG
     SDL_RenderPresent(renderer);
+    PERF_END(PERF_PRESENT); // PERF-LOG
+    PERF_FRAME(); // PERF-LOG
 
     // Restore background and undo the disk indicator, if it was drawn.
     V_RestoreDiskBackground();
@@ -1212,6 +1264,33 @@ void I_GetWindowPosition(int *x, int *y, int w, int h)
     }
 }
 
+#ifdef __PSP__
+// Place the picture in whole pixels: full height and 4:3 width (363x272 at
+// x=58), or the whole screen when aspect_ratio_correct is off.
+static void PSP_ComputeDestRect(int out_w, int out_h)
+{
+    if (aspect_ratio_correct)
+    {
+        psp_dest_rect.h = out_h;
+        psp_dest_rect.w = (out_h * SCREENWIDTH * 2 + actualheight)
+                        / (2 * actualheight);
+    }
+    else
+    {
+        psp_dest_rect.w = out_w;
+        psp_dest_rect.h = out_h;
+    }
+
+    psp_dest_rect.x = (out_w - psp_dest_rect.w) / 2;
+    psp_dest_rect.y = (out_h - psp_dest_rect.h) / 2;
+
+    printf("Video: %dx%d picture at %d,%d on a %dx%d screen, %s\n",
+           psp_dest_rect.w, psp_dest_rect.h, psp_dest_rect.x,
+           psp_dest_rect.y, out_w, out_h,
+           psp_native_video ? "native GU" : "SDL renderer");
+}
+#endif
+
 static void SetVideoMode(void)
 {
     int w, h;
@@ -1342,12 +1421,23 @@ static void SetVideoMode(void)
     // time this also defines the aspect ratio that is preserved while scaling
     // and stretching the texture into the window.
 
+#ifdef __PSP__
+    // With SDL_RenderSetLogicalSize the picture sat at the left edge of the
+    // PSP screen instead of being centred. Place it ourselves instead.
+    {
+        int out_w = 480, out_h = 272;
+
+        SDL_GetRendererOutputSize(renderer, &out_w, &out_h);
+        PSP_ComputeDestRect(out_w, out_h);
+    }
+#else
     if (aspect_ratio_correct || integer_scaling)
     {
         SDL_RenderSetLogicalSize(renderer,
                                  SCREENWIDTH,
                                  actualheight);
     }
+#endif
 
     // Force integer scales for resolution-independent rendering.
 
@@ -1460,6 +1550,37 @@ void I_InitGraphics(void)
         putenv(winenv);
     }
 
+#ifdef __PSP__
+    if (psp_native_video)
+    {
+        actualheight = aspect_ratio_correct == 1 ? SCREENHEIGHT_4_3
+                                                 : SCREENHEIGHT;
+        PSP_ComputeDestRect(480, 272);
+
+        // Doom draws straight into the GPU's texture; no SDL video at all.
+        I_VideoBuffer = PSPVideo_Init(psp_dest_rect.x, psp_dest_rect.y,
+                                      psp_dest_rect.w, psp_dest_rect.h,
+                                      smooth_pixel_scaling);
+        if (I_VideoBuffer == NULL)
+        {
+            I_Error("I_InitGraphics: no memory for the frame buffer");
+        }
+
+        nomouse = true;
+
+        doompal = W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE);
+        I_SetPalette(doompal);
+
+        V_RestoreBuffer();
+        memset(I_VideoBuffer, 0,
+               SCREENWIDTH * SCREENHEIGHT * sizeof(*I_VideoBuffer));
+
+        initialized = true;
+        I_AtExit(I_ShutdownGraphics, true);
+        return;
+    }
+#endif
+
     SetSDLVideoDriver();
 
     if (SDL_Init(SDL_INIT_VIDEO) < 0) 
@@ -1539,6 +1660,9 @@ void I_InitGraphics(void)
 // file system.
 void I_BindVideoVariables(void)
 {
+#ifdef __PSP__
+    M_BindIntVariable("psp_native_video",          &psp_native_video);
+#endif
     M_BindIntVariable("use_mouse",                 &usemouse);
     M_BindIntVariable("fullscreen",                &fullscreen);
     M_BindIntVariable("video_display",             &video_display);

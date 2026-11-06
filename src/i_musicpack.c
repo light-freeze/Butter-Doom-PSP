@@ -22,6 +22,11 @@
 #include <string.h>
 #include <ctype.h>
 
+#ifdef __PSP__
+#include <dirent.h>
+#include <strings.h>
+#endif
+
 #include "SDL.h"
 
 #include "i_glob.h"
@@ -653,6 +658,8 @@ static void ReadLoopPoints(const char *filename, file_metadata_t *metadata)
 // Given a MUS lump, look up a substitute MUS file to play instead
 // (or NULL to just use normal MIDI playback).
 
+#include "psp_perf.h" // PERF-LOG
+
 static const char *GetSubstituteMusicFile(void *data, size_t data_len)
 {
     sha1_context_t context;
@@ -742,9 +749,58 @@ static char *GetFullPath(const char *musicdir, const char *path)
 // that name, returning it if found. If none exist, NULL is returned. If the
 // filename doesn't end with .{ext} then it just acts as a wrapper around
 // GetFullPath().
+#ifdef __PSP__
+// Checking ~180 known names x 3 extensions on the memory stick one by one took
+// 7.6 s at startup. List the music directory once and look names up there.
+
+static char **music_dir_names;
+static int music_dir_count;
+static boolean music_dir_listed;
+
+static boolean MusicDirHas(const char *musicdir, const char *name)
+{
+    int i;
+
+    if (!music_dir_listed)
+    {
+        DIR *dir;
+        struct dirent *de;
+
+        music_dir_listed = true;
+        dir = opendir(strlen(musicdir) > 0 ? musicdir : ".");
+        if (dir != NULL)
+        {
+            while ((de = readdir(dir)) != NULL)
+            {
+                music_dir_names = I_Realloc(music_dir_names,
+                    (music_dir_count + 1) * sizeof(*music_dir_names));
+                music_dir_names[music_dir_count++] =
+                    M_StringDuplicate(de->d_name);
+            }
+            closedir(dir);
+        }
+    }
+
+    for (i = 0; i < music_dir_count; ++i)
+    {
+        if (!strcasecmp(music_dir_names[i], name))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+#endif
+
 static char *ExpandFileExtension(const char *musicdir, const char *filename)
 {
+#ifdef __PSP__
+    // MP3 first: the PSP decodes it in hardware (psp/psp_mp3music.c).
+    static const char *extns[] = {".mp3", ".ogg", ".flac"};
+#else
     static const char *extns[] = {".flac", ".ogg", ".mp3"};
+#endif
     char *replaced, *result;
     int i;
 
@@ -752,6 +808,22 @@ static char *ExpandFileExtension(const char *musicdir, const char *filename)
     {
         return GetFullPath(musicdir, filename);
     }
+
+#ifdef __PSP__
+    for (i = 0; i < arrlen(extns); ++i)
+    {
+        replaced = M_StringReplace(filename, ".{ext}", extns[i]);
+        if (MusicDirHas(musicdir, replaced))
+        {
+            result = GetFullPath(musicdir, replaced);
+            free(replaced);
+            return result;
+        }
+        free(replaced);
+    }
+
+    return NULL;
+#endif
 
     for (i = 0; i < arrlen(extns); ++i)
     {
@@ -1311,7 +1383,13 @@ static void *I_MP_RegisterSong(void *data, int len)
         return NULL;
     }
 
+#ifdef DOOMPSP_PERF // PERF-LOG
+    unsigned int perf_t0 = Perf_NowMs(); // PERF-LOG
+#endif // PERF-LOG
     music = Mix_LoadMUS(filename);
+#ifdef DOOMPSP_PERF // PERF-LOG
+    Perf_Printf("[perf] music: %s %s in %u ms\n", filename, music != NULL ? "opened" : "FAILED to open", Perf_NowMs() - perf_t0); // PERF-LOG
+#endif // PERF-LOG
     if (music == NULL)
     {
         // Fall through and play MIDI normally, but print an error
@@ -1328,6 +1406,14 @@ static void *I_MP_RegisterSong(void *data, int len)
 #endif // !USE_SDL_MIXER_LOOPING
     return music;
 }
+
+#ifdef __PSP__
+// Used by the PSP MP3 module (psp/psp_mp3music.c) to share our lookup.
+const char *I_MP_FindSubstituteFile(void *data, size_t len)
+{
+    return GetSubstituteMusicFile(data, len);
+}
+#endif
 
 // Is the song playing?
 static boolean I_MP_MusicIsPlaying(void)
