@@ -26,9 +26,11 @@ void PSP_ShowError(const char *msg);
 // Size in bytes of the largest block malloc() can currently return.
 size_t PSP_LargestFreeBlock(void);
 
-// Bytes the zone allocator must leave free for SDL, SDL_mixer's sound
-// cache and the rest of the program.
-#define PSP_ZONE_RESERVE (6 * 1024 * 1024)
+// Bytes the zone allocator must leave free for SDL, the GPU frame buffer,
+// thread stacks and other mallocs. Sound effects live in the zone
+// (psp/psp_sound.c), so this no longer covers SDL_mixer's 4 MB sound cache.
+// On a PSP-1001 (17 MB free at startup) this gives a 13 MB zone.
+#define PSP_ZONE_RESERVE (3 * 1024 * 1024)
 
 #endif // __PSP__
 

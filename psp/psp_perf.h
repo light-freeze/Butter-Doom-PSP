@@ -32,6 +32,7 @@ typedef enum
     PERF_SFXEXPAND,   // converting a sound effect to the mixer format
     PERF_OPL,         // OPL emulator sample generation (audio thread)
     PERF_MUSICOPEN,   // opening an MP3 song (music thread)
+    PERF_SFXMIX,      // mixing one 512-sample block of sound effects
     PERF_COUNT
 } perf_id_t;
 

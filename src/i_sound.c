@@ -33,6 +33,7 @@
 
 #ifdef __PSP__
 #include "psp_mp3music.h"
+#include "psp_sound.h"
 
 // True if the hardware MP3 module started; MP3 pack files then play there.
 static boolean psp_mp3_active = false;
@@ -103,6 +104,10 @@ static int snd_mport = 0;
 
 static const sound_module_t *sound_modules[] =
 {
+#ifdef __PSP__
+    // Fixed-point mixer on its own hardware channel (psp/psp_sound.c).
+    &sound_psp_module,
+#endif
 #ifndef DISABLE_SDL2MIXER
     &sound_sdl_module,
 #endif // DISABLE_SDL2MIXER

@@ -12,6 +12,7 @@
 #ifdef __PSP__
 
 #include <malloc.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <pspdisplay.h>
@@ -54,6 +55,48 @@ static int filter;
 static unsigned int last_swap_vcount;
 static int initialized;
 
+// Which VRAM buffer the GPU draws into next: 0 or FB_BYTES. sceGuSwapBuffers
+// swaps them; we track it to re-send the draw buffer every frame.
+static unsigned int draw_offset;
+
+// GE command 0xD2 (FPF) holds the framebuffer pixel format.
+#define GE_CMD_FRAMEBUF_PIXEL_FORMAT 0xD2
+
+// Last pixel formats reported by CheckState, to log only on changes.
+static int logged_ge_format = GU_PSM_8888;
+static int logged_disp_format = PSP_DISPLAY_PIXEL_FORMAT_8888;
+static unsigned int frame_count;
+
+// Log when the GPU's or the display's pixel format is not what we set.
+// The GPU's format register is only set at init by pspsdk; on hardware it
+// once ended up 16-bit while the display stayed 32-bit (two half-size,
+// purple copies of the picture). Present() now re-sends it every frame;
+// this tells us whether, and when, something outside our code changes it.
+static void CheckState(void)
+{
+    int ge_format = sceGeGetCmd(GE_CMD_FRAMEBUF_PIXEL_FORMAT) & 0x3;
+    void *top;
+    int width, disp_format;
+
+    sceDisplayGetFrameBuf(&top, &width, &disp_format, 0);
+
+    static int lines_logged;
+
+    if ((ge_format != logged_ge_format || disp_format != logged_disp_format)
+     && lines_logged < 20)
+    {
+        ++lines_logged;
+        printf("Video: frame %u: GPU framebuffer format %d, display format "
+               "%d (we use %d / %d)%s\n", frame_count, ge_format,
+               disp_format, GU_PSM_8888, PSP_DISPLAY_PIXEL_FORMAT_8888,
+               ge_format == GU_PSM_8888
+                 && disp_format == PSP_DISPLAY_PIXEL_FORMAT_8888
+                   ? "" : " - changed outside our code, restoring");
+        logged_ge_format = ge_format;
+        logged_disp_format = disp_format;
+    }
+}
+
 unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear)
 {
     // DMA source rows must be 16-byte aligned; 64 keeps whole cache lines.
@@ -93,6 +136,7 @@ unsigned char *PSPVideo_Init(int x, int y, int w, int h, int linear)
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
     last_swap_vcount = sceDisplayGetVcount();
+    draw_offset = 0;
 
     initialized = 1;
     return frame;
@@ -141,7 +185,27 @@ void PSPVideo_Present(void)
     PERF_END(PERF_PRESENT); // PERF-LOG
     PERF_BEGIN(PERF_COPY); // PERF-LOG
 
+    CheckState();
+    ++frame_count;
+
     sceGuStart(GU_DIRECT, gu_list);
+
+    // Re-send all drawing state each frame instead of trusting what was set
+    // at init: the GPU's registers can be changed between our frames.
+    sceGuDrawBufferList(GU_PSM_8888, (void *) draw_offset, BUF_W);
+    sceGuOffset(2048 - SCREEN_W / 2, 2048 - SCREEN_H / 2);
+    sceGuViewport(2048, 2048, SCREEN_W, SCREEN_H);
+    sceGuScissor(0, 0, SCREEN_W, SCREEN_H);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuDisable(GU_BLEND);
+    sceGuDisable(GU_ALPHA_TEST);
+    sceGuDisable(GU_STENCIL_TEST);
+    sceGuDisable(GU_CULL_FACE);
+    sceGuDisable(GU_COLOR_LOGIC_OP);
+    sceGuDisable(GU_FOG);
+    sceGuDisable(GU_LIGHTING);
+    sceGuEnable(GU_TEXTURE_2D);
 
     // Copy the frame into VRAM as 160x200 16-bit "pixels" (same bytes).
     sceGuCopyImage(GU_PSM_4444, 0, 0, FRAME_W / 2, FRAME_H, FRAME_W / 2,
@@ -198,6 +262,7 @@ void PSPVideo_Present(void)
 
     sceGuSwapBuffers();
     last_swap_vcount = sceDisplayGetVcount();
+    draw_offset = draw_offset == 0 ? FB_BYTES : 0;
 
     PERF_FRAME(); // PERF-LOG
 }

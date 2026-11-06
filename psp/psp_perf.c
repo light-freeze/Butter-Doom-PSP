@@ -47,6 +47,7 @@ static perf_section_t sections[PERF_COUNT] = {
     [PERF_SFXEXPAND] = { "sfx convert" },
     [PERF_OPL]       = { "OPL emulation" },
     [PERF_MUSICOPEN] = { "MP3 song open" },
+    [PERF_SFXMIX]    = { "sfx mix (512 samples)" },
 };
 
 static SceUInt64 boot_us, last_stamp_us, report_start_us;
