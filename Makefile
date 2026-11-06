@@ -1,0 +1,58 @@
+# DoomPSP: chocolate-doom for the Sony PSP -> EBOOT.PBP
+# Requires the pspdev toolchain on PATH. Use ./build.sh (WSL) or .\build.ps1 (Windows).
+
+TARGET = doompsp
+
+GAME_OBJS = $(patsubst %.c,%.o,$(wildcard src/doom/*.c))
+
+COMMON_OBJS = $(addprefix src/, \
+	i_main.o i_system.o m_argv.o m_misc.o \
+	aes_prng.o d_event.o d_iwad.o d_loop.o d_mode.o deh_str.o gusconf.o \
+	i_cdmus.o i_endoom.o i_flmusic.o i_glob.o i_input.o i_joystick.o \
+	i_musicpack.o i_oplmusic.o i_pcsound.o i_sdlmusic.o i_sdlsound.o \
+	i_sound.o i_timer.o i_video.o i_videohr.o \
+	midifallback.o midifile.o mus2mid.o m_bbox.o m_cheat.o m_config.o \
+	m_controls.o m_fixed.o \
+	net_client.o net_common.o net_dedicated.o net_gui.o net_io.o net_loop.o \
+	net_packet.o net_petname.o net_query.o net_sdl.o net_server.o \
+	net_structrw.o \
+	p_rejectpad.o sha1.o memio.o tables.o v_diskicon.o v_video.o \
+	w_checksum.o w_main.o w_wad.o w_file.o w_file_stdc.o w_merge.o z_zone.o \
+	deh_io.o deh_main.o deh_mapping.o deh_text.o)
+
+TXT_OBJS = $(patsubst %.c,%.o,$(wildcard textscreen/*.c))
+OPL_OBJS = opl/opl.o opl/opl_queue.o opl/opl_sdl.o opl/opl_timer.o opl/opl3.o
+PCS_OBJS = pcsound/pcsound.o pcsound/pcsound_sdl.o
+
+OBJS = psp/psp_platform.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
+
+INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
+
+# -G0: SDL and newlib objects aren't built for small data.
+CFLAGS = -O2 -G0 -std=gnu99 -Wall -Wno-unused-variable -Wno-unused-but-set-variable \
+         -Wno-unused-function -Wno-format-truncation -Wno-stringop-truncation \
+         -DDISABLE_SDL2NET=1 -D_REENTRANT
+CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
+ASFLAGS  = $(CFLAGS)
+
+LIBDIR  =
+LDFLAGS =
+LIBS = -lSDL2_mixer -lvorbisfile -lvorbis -logg -lmodplug -lstdc++ \
+       -lSDL2 -lGL -lpspvram -lpspaudio -lpspvfpu -lpspdisplay -lpspgu -lpspge \
+       -lpsphprm -lpspctrl -lpsppower -lpsputility -lpsprtc -lm
+
+EXTRA_TARGETS   = EBOOT.PBP
+PSP_EBOOT_TITLE = Chocolate Doom
+PSP_FW_VERSION = 660
+BUILD_PRX = 1
+
+PSPSDK = $(shell psp-config --pspsdk-path)
+include $(PSPSDK)/lib/build.mak
+
+# Rebuild everything when a header changes.
+$(OBJS): $(wildcard psp/*.h src/*.h src/doom/*.h textscreen/*.h opl/*.h pcsound/*.h)
+
+.PHONY: dist
+dist: EBOOT.PBP
+	mkdir -p dist/PSP/GAME/DOOM
+	cp EBOOT.PBP dist/PSP/GAME/DOOM/

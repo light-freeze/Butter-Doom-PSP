@@ -1,0 +1,10 @@
+*.o
+*.elf
+*.prx
+*.a
+*.sfo
+*.pbp
+*.PBP
+.idea/**/workspace.xml
+dist/
+*.tmp
