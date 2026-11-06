@@ -25,7 +25,8 @@ typedef enum
     PERF_SOUNDS,      // S_UpdateSounds
     PERF_EVENTS,      // I_StartTic: SDL event and gamepad polling
     PERF_BLIT,        // frame upload: SDL 8->32 blit, or native cache writeback
-    PERF_COPY,        // drawing the frame: SDL RenderClear+Copy, or native GU
+    PERF_COPY,        // drawing the frame: SDL RenderClear+Copy, or native GU list
+    PERF_GPUWAIT,     // native: waiting for the GPU to finish (sceGuSync)
     PERF_PRESENT,     // SDL_RenderPresent (vsync), or native vblank wait
     PERF_WADREAD,     // W_Read: memory stick reads of WAD data
     PERF_SFXEXPAND,   // converting a sound effect to the mixer format

@@ -2,11 +2,14 @@
 // DoomPSP MP3 music. See psp_mp3music.h.
 //
 // A small thread owns the decoder: it reads the file, lets the Media Engine
-// decode one MP3 frame at a time (sceMp3Decode) and outputs the PCM on the
-// SRC hardware channel, which the PSP mixes with SDL's channel in hardware.
-// SDL opens its channel at 44100 Hz, which uses a normal channel, so the SRC
-// channel is free for us. The game thread only posts requests (play, stop,
-// pause, volume) and never blocks on the decoder.
+// decode one MP3 frame at a time (sceMp3Decode) and outputs the PCM on a
+// hardware audio channel of its own, which the PSP mixes with SDL's channel
+// in hardware. The game thread only posts requests (play, stop, pause,
+// volume) and never blocks on the decoder.
+//
+// The output channel is reserved once and kept between songs. Releasing a
+// channel fails while it still has samples queued, and an unchecked failed
+// release left the channel taken, so the next song couldn't reserve it.
 //
 
 #ifdef __PSP__
@@ -15,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include <pspaudio.h>
 #include <pspiofilemgr.h>
@@ -53,9 +57,17 @@ static int module_ok;
 // State owned by the music thread.
 static SceUID fd = -1;
 static SceInt32 handle = -1;
-static int src_channel_samples;     // 0 = SRC channel not reserved
-static int src_rate;
-static int src_channels;
+static int mp3_rate;
+static int mp3_channels;
+static char cur_path[256];
+static unsigned int frames_decoded, frames_played;
+
+// The output channel, kept between songs.
+typedef enum { CH_NONE, CH_NORMAL, CH_SRC } channel_type_t;
+static channel_type_t ch_type = CH_NONE;
+static int ch_id = -1;              // normal channel number
+static int ch_samples, ch_rate, ch_count;
+static int output_error_logged;
 
 // Size of an ID3v2 tag at the start of the file, or 0.
 static int ID3v2Size(SceUID f)
@@ -76,15 +88,17 @@ static int ID3v2Size(SceUID f)
 }
 
 // Hand the decoder the file data it asks for. Returns bytes read, 0 at the
-// end of the file, -1 on error.
+// end of the file or when nothing is needed, -1 on error.
 static int FillStream(void)
 {
     SceUChar8 *dst;
     SceInt32 towrite, srcpos;
-    int got;
+    int got, ret;
 
-    if (sceMp3GetInfoToAddStreamData(handle, &dst, &towrite, &srcpos) < 0)
+    ret = sceMp3GetInfoToAddStreamData(handle, &dst, &towrite, &srcpos);
+    if (ret < 0)
     {
+        printf("MP3 music: GetInfoToAddStreamData failed (0x%08x)\n", ret);
         return -1;
     }
 
@@ -97,30 +111,111 @@ static int FillStream(void)
     got = sceIoRead(fd, dst, towrite);
     if (got < 0)
     {
+        printf("MP3 music: read failed (0x%08x)\n", got);
         return -1;
     }
 
-    if (sceMp3NotifyAddStreamData(handle, got) < 0)
+    ret = sceMp3NotifyAddStreamData(handle, got);
+    if (ret < 0)
     {
+        printf("MP3 music: NotifyAddStreamData failed (0x%08x)\n", ret);
         return -1;
     }
 
     return got;
 }
 
+// Release the output channel. A release fails while samples are still
+// queued, so retry for up to ~0.5 s.
 static void ReleaseChannel(void)
 {
-    if (src_channel_samples != 0)
+    int tries, ret = 0;
+
+    if (ch_type == CH_NONE)
     {
-        sceAudioSRCChRelease();
-        src_channel_samples = 0;
+        return;
     }
+
+    for (tries = 0; tries < 500; ++tries)
+    {
+        ret = ch_type == CH_SRC ? sceAudioSRCChRelease()
+                                : sceAudioChRelease(ch_id);
+        if (ret >= 0)
+        {
+            break;
+        }
+        sceKernelDelayThread(1000);
+    }
+
+    if (ret < 0)
+    {
+        printf("MP3 music: can't release the audio channel (0x%08x)\n", ret);
+    }
+
+    ch_type = CH_NONE;
+    ch_id = -1;
 }
 
-static void CloseStream(void)
+// Make sure a channel for this format is reserved. 44100 Hz uses one of the
+// eight normal channels; other rates need the single SRC channel.
+static int EnsureChannel(int samples, int rate, int count)
 {
-    playing = 0;
+    int ret;
+
+    if (ch_type != CH_NONE && ch_samples == samples && ch_rate == rate
+     && ch_count == count)
+    {
+        return 1;
+    }
+
     ReleaseChannel();
+
+    if (rate == 44100)
+    {
+        ret = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, samples,
+                                count == 1 ? PSP_AUDIO_FORMAT_MONO
+                                           : PSP_AUDIO_FORMAT_STEREO);
+        if (ret < 0)
+        {
+            printf("MP3 music: can't reserve an audio channel (0x%08x)\n",
+                   ret);
+            return 0;
+        }
+        ch_type = CH_NORMAL;
+        ch_id = ret;
+    }
+    else
+    {
+        ret = sceAudioSRCChReserve(samples, rate, count);
+        if (ret < 0)
+        {
+            printf("MP3 music: can't reserve the SRC channel for %d Hz "
+                   "(0x%08x)\n", rate, ret);
+            return 0;
+        }
+        ch_type = CH_SRC;
+    }
+
+    ch_samples = samples;
+    ch_rate = rate;
+    ch_count = count;
+    output_error_logged = 0;
+
+    printf("MP3 music: %s channel %d reserved (%d samples, %d Hz, %d ch)\n",
+           ch_type == CH_SRC ? "SRC" : "normal", ch_id, samples, rate,
+           count);
+    return 1;
+}
+
+static void CloseStream(const char *reason)
+{
+    if (handle >= 0 || fd >= 0)
+    {
+        printf("MP3 music: %s %s after %u frames decoded, %u played\n",
+               cur_path, reason, frames_decoded, frames_played);
+    }
+
+    playing = 0;
 
     if (handle >= 0)
     {
@@ -142,6 +237,10 @@ static int OpenStream(const char *path, int loop)
     char tag[3];
     int ret;
     PERF_BEGIN(PERF_MUSICOPEN); // PERF-LOG
+
+    snprintf(cur_path, sizeof(cur_path), "%s", path);
+    frames_decoded = 0;
+    frames_played = 0;
 
     fd = sceIoOpen(path, PSP_O_RDONLY, 0777);
     if (fd < 0)
@@ -177,26 +276,37 @@ static int OpenStream(const char *path, int loop)
     {
         printf("MP3 music: sceMp3ReserveMp3Handle failed (0x%08x)\n",
                (unsigned int) handle);
-        CloseStream();
+        CloseStream("failed");
         return 0;
     }
 
-    if (FillStream() < 0 || (ret = sceMp3Init(handle)) < 0)
+    if (FillStream() < 0)
     {
-        printf("MP3 music: can't start %s\n", path);
-        CloseStream();
+        CloseStream("failed");
+        return 0;
+    }
+
+    ret = sceMp3Init(handle);
+    if (ret < 0)
+    {
+        printf("MP3 music: sceMp3Init failed (0x%08x)\n", ret);
+        CloseStream("failed");
         return 0;
     }
 
     // -1 loops forever, 0 plays once.
     sceMp3SetLoopNum(handle, loop ? -1 : 0);
 
-    src_rate = sceMp3GetSamplingRate(handle);
-    src_channels = sceMp3GetMp3ChannelNum(handle);
+    mp3_rate = sceMp3GetSamplingRate(handle);
+    mp3_channels = sceMp3GetMp3ChannelNum(handle);
     playing = 1;
 
+    printf("MP3 music: playing %s (%d Hz, %d ch, %d kbps, data %d-%d, %s, "
+           "volume %d/%d)\n", path, mp3_rate, mp3_channels,
+           (int) sceMp3GetBitRate(handle), start, end,
+           loop ? "looping" : "once", volume, PSP_AUDIO_VOLUME_MAX);
+
     PERF_END(PERF_MUSICOPEN); // PERF-LOG
-    PERF_PRINTF("[perf] music: %s playing (MP3 %d Hz, %d ch, %d kbps)\n", path, src_rate, src_channels, (int) sceMp3GetBitRate(handle)); // PERF-LOG
     return 1;
 }
 
@@ -204,11 +314,11 @@ static int OpenStream(const char *path, int loop)
 static int DecodeAndPlay(void)
 {
     SceShort16 *pcm;
-    int bytes;
-    int samples;
+    int bytes, samples, ret;
 
     if (sceMp3CheckStreamDataNeeded(handle) > 0 && FillStream() < 0)
     {
+        CloseStream("stopped (read error)");
         return 0;
     }
 
@@ -216,35 +326,56 @@ static int DecodeAndPlay(void)
 
     if (bytes == 0 || bytes == (int) MP3_END_OF_STREAM)
     {
+        CloseStream("ended");
         return 0;
     }
 
     if (bytes < 0)
     {
-        // Usually more data is needed; try once more after refilling.
+        // Usually more data is needed; try again after refilling.
         if (sceMp3CheckStreamDataNeeded(handle) <= 0 || FillStream() <= 0)
         {
             printf("MP3 music: decode error 0x%08x\n", bytes);
+            CloseStream("stopped (decode error)");
             return 0;
         }
         return 1;
     }
 
-    samples = bytes / (2 * src_channels);
+    ++frames_decoded;
+    samples = bytes / (2 * mp3_channels);
 
-    if (samples != src_channel_samples)
+    if (!EnsureChannel(samples, mp3_rate, mp3_channels))
     {
-        ReleaseChannel();
-        if (sceAudioSRCChReserve(samples, src_rate, src_channels) < 0)
-        {
-            printf("MP3 music: can't reserve the SRC audio channel\n");
-            return 0;
-        }
-        src_channel_samples = samples;
+        CloseStream("stopped (no audio channel)");
+        return 0;
     }
 
     // Blocks until the hardware has room: this paces the thread.
-    sceAudioSRCOutputBlocking(volume, pcm);
+    if (ch_type == CH_SRC)
+    {
+        ret = sceAudioSRCOutputBlocking(volume, pcm);
+    }
+    else
+    {
+        ret = sceAudioOutputPannedBlocking(ch_id, volume, volume, pcm);
+    }
+
+    if (ret < 0)
+    {
+        if (!output_error_logged)
+        {
+            printf("MP3 music: audio output failed (0x%08x)\n", ret);
+            output_error_logged = 1;
+        }
+        // Don't spin: wait about one frame's worth of time.
+        sceKernelDelayThread(samples * 1000 / 44);
+    }
+    else
+    {
+        ++frames_played;
+    }
+
     return 1;
 }
 
@@ -265,7 +396,7 @@ static int MusicThread(SceSize args, void *argp)
             loop = req_loop;
             sceKernelSignalSema(req_lock, 1);
 
-            CloseStream();
+            CloseStream("stopped");
             if (play)
             {
                 OpenStream(path, loop);
@@ -278,13 +409,11 @@ static int MusicThread(SceSize args, void *argp)
             continue;
         }
 
-        if (!DecodeAndPlay())
-        {
-            CloseStream();
-        }
+        DecodeAndPlay();
     }
 
-    CloseStream();
+    CloseStream("stopped");
+    ReleaseChannel();
     return 0;
 }
 
@@ -399,6 +528,27 @@ static void *MP3_RegisterSong(void *data, int len)
     if (n < 4 || strcasecmp(path + n - 4, ".mp3") != 0)
     {
         return NULL;
+    }
+
+    // The music thread opens files with sceIoOpen, which rejects relative
+    // paths (0x8002032c, SCE_KERNEL_ERROR_NOCWD): only the C library knows
+    // our working directory. Make the path absolute ("ms0:/...").
+    if (strchr(path, ':') == NULL)
+    {
+        char cwd[256];
+        char *full;
+
+        if (getcwd(cwd, sizeof(cwd)) == NULL)
+        {
+            return NULL;
+        }
+
+        full = malloc(strlen(cwd) + 1 + n + 1);
+        if (full != NULL)
+        {
+            sprintf(full, "%s/%s", cwd, path);
+        }
+        return full;
     }
 
     return strdup(path);

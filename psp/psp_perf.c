@@ -26,6 +26,7 @@ typedef struct
     SceUInt64 max_us;
     unsigned int calls;
     SceUInt64 bytes;
+    SceUInt64 last_total_us;    // total_us of the last report interval
     // Totals since startup (loading summary).
     SceUInt64 all_us;
     SceUInt64 all_bytes;
@@ -39,7 +40,8 @@ static perf_section_t sections[PERF_COUNT] = {
     [PERF_SOUNDS]    = { "S_UpdateSounds" },
     [PERF_EVENTS]    = { "input/events" },
     [PERF_BLIT]      = { "frame upload" },
-    [PERF_COPY]      = { "frame draw (GPU)" },
+    [PERF_COPY]      = { "frame draw (build list)" },
+    [PERF_GPUWAIT]   = { "GPU wait (sceGuSync)" },
     [PERF_PRESENT]   = { "present / vblank wait" },
     [PERF_WADREAD]   = { "WAD reads" },
     [PERF_SFXEXPAND] = { "sfx convert" },
@@ -49,6 +51,11 @@ static perf_section_t sections[PERF_COUNT] = {
 
 static SceUInt64 boot_us, last_stamp_us, report_start_us;
 static unsigned int frames;
+static SceUInt64 last_frame_us, max_frame_us;
+
+// From the last ReportThreads: CPU time of this (main) thread and of all
+// threads over the report interval.
+static SceUInt64 main_thread_us, all_threads_us;
 static int first_frame_done;
 
 typedef struct
@@ -252,6 +259,11 @@ static void ReportThreads(SceUInt64 interval_us, int print)
         *last = clocks;
         used += delta;
 
+        if (ids[i] == sceKernelGetThreadId())
+        {
+            main_thread_us = delta;
+        }
+
         // Only threads using at least 0.5% are listed.
         if (print && delta * 200 >= interval_us
          && len < (int) sizeof(line) - 48)
@@ -261,6 +273,8 @@ static void ReportThreads(SceUInt64 interval_us, int print)
                             (unsigned int) (delta * 100 / interval_us));
         }
     }
+
+    all_threads_us = used;
 
     if (print)
     {
@@ -292,6 +306,7 @@ static void Report(SceUInt64 now)
 
         if (s->calls == 0)
         {
+            s->last_total_us = 0;
             continue;
         }
 
@@ -307,6 +322,7 @@ static void Report(SceUInt64 now)
         }
         Perf_Printf("\n");
 
+        s->last_total_us = s->total_us;
         s->total_us = 0;
         s->max_us = 0;
         s->calls = 0;
@@ -314,6 +330,34 @@ static void Report(SceUInt64 now)
     }
 
     ReportThreads(interval, 1);
+
+    // Frame budget. Doom runs 35 game tics per second and chocolate-doom
+    // draws one frame per tic, so 35 fps is the cap today. "Cost" is the CPU
+    // time of all threads per frame plus the time the main thread sleeps
+    // waiting for the GPU; the frame rate it allows is what we could reach
+    // without the cap. 60 fps needs a cost under 16.7 ms.
+    if (frames > 0)
+    {
+        SceUInt64 gpu_us = sections[PERF_GPUWAIT].last_total_us;
+        SceUInt64 cost_us = (all_threads_us + gpu_us) / frames;
+
+        Perf_Printf("[perf]  frame budget: main thread %u.%u ms + other "
+                    "threads %u.%u ms + GPU wait %u.%u ms = %u.%u ms per "
+                    "frame -> ~%u fps possible; slowest frame %u ms\n",
+                    (unsigned int) (main_thread_us / frames / 1000),
+                    (unsigned int) (main_thread_us / frames / 100 % 10),
+                    (unsigned int) ((all_threads_us - main_thread_us)
+                                    / frames / 1000),
+                    (unsigned int) ((all_threads_us - main_thread_us)
+                                    / frames / 100 % 10),
+                    (unsigned int) (gpu_us / frames / 1000),
+                    (unsigned int) (gpu_us / frames / 100 % 10),
+                    (unsigned int) (cost_us / 1000),
+                    (unsigned int) (cost_us / 100 % 10),
+                    cost_us > 0 ? (unsigned int) (1000000ULL / cost_us) : 0,
+                    (unsigned int) (max_frame_us / 1000));
+    }
+    max_frame_us = 0;
 
     batching = 0;
     Flush();
@@ -336,12 +380,19 @@ void Perf_Frame(void)
                     (unsigned int) (w->all_us / 1000),
                     x->all_calls, (unsigned int) (x->all_us / 1000));
         report_start_us = now;
+        last_frame_us = now;
         frames = 0;
         ReportThreads(1, 0);   // record starting clocks only
         return;
     }
 
     ++frames;
+
+    if (last_frame_us != 0 && now - last_frame_us > max_frame_us)
+    {
+        max_frame_us = now - last_frame_us;
+    }
+    last_frame_us = now;
 
     if (now - report_start_us >= PERF_REPORT_SECONDS * 1000000ULL)
     {
