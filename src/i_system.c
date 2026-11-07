@@ -291,6 +291,12 @@ void I_Quit (void)
 
     SDL_Quit();
 
+#ifdef __PSP__
+    // Quit Game: back to the game picker. Called here, not from an atexit
+    // handler: pspsdk's exit() doesn't run those.
+    PSP_RestartIfRequested();
+#endif
+
     exit(0);
 }
 

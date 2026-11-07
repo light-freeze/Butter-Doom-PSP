@@ -114,6 +114,9 @@ int             gamemap;
 int             timelimit;
 
 boolean         paused; 
+#ifdef __PSP__
+int             psp_suppressed_buttons;
+#endif
 boolean         sendpause;             	// send a pause event next tic 
 boolean         sendsave;             	// send a save event next tic 
 boolean         usergame;               // ok to save / end game 
@@ -929,7 +932,13 @@ boolean G_Responder (event_t* ev)
 	return true;    // eat events 
  
       case ev_joystick: 
+#ifdef __PSP__
+        // Released buttons count again; held ones stay ignored.
+        psp_suppressed_buttons &= ev->data1;
+        SetJoyButtons(ev->data1 & ~psp_suppressed_buttons);
+#else
         SetJoyButtons(ev->data1);
+#endif
 	joyxmove = ev->data2; 
 	joyymove = ev->data3; 
         joystrafemove = ev->data4;

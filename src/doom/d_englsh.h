@@ -33,8 +33,15 @@
 //
 //	M_Menu.C
 //
+#ifdef __PSP__
+// PSP button glyphs ({X} Cross, {O} Circle: m_menu.c M_WriteText). Any
+// button still dismisses a "press a key" message.
+#define PRESSKEY 	"press {X}."
+#define PRESSYN 	"press {X} or {O}."
+#else
 #define PRESSKEY 	"press a key."
 #define PRESSYN 	"press y or n."
+#endif
 #define QUITMSG	"are you sure you want to\nquit this great game?"
 #define LOADNET 	"you can't do load while in a net game!\n\n"PRESSKEY
 #define QLOADNET	"you can't quickload during a netgame!\n\n"PRESSKEY

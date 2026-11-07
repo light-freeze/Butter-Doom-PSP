@@ -105,6 +105,9 @@ extern int joystick_turn_sensitivity;
 extern int joystick_move_sensitivity;
 extern int joystick_look_sensitivity;
 #ifdef __PSP__
+// Buttons held at the last joystick event (event_t data1 bits).
+int I_PSPHeldButtons(void);
+
 #define PSP_STICK_DEAD_ZONE_DEFAULT 20
 extern int psp_stick_dead_zone;
 // Aim (turn) curve strength in tenths, c = n/10 (1.0-4.0): turn speed =

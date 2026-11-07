@@ -50,6 +50,15 @@ int PSPVideo_MeltStep(int tics);
 // Draw the frame buffer and show it at the next vertical blank.
 void PSPVideo_Present(void);
 
+// Whether the native video is running (PSPVideo_Init done).
+int PSPVideo_Active(void);
+
+// Present the current frame again with overlay() called after it is drawn
+// and before it is shown, synchronously (no swap thread): for system
+// dialogs such as the on-screen keyboard, which draw with the GPU into the
+// current draw buffer. Returns 0 (nothing drawn) without native video.
+int PSPVideo_PresentOverlay(void (*overlay)(void));
+
 void PSPVideo_Shutdown(void);
 
 #endif // __PSP__

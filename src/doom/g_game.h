@@ -87,6 +87,13 @@ extern fixed_t sidemove[2];
 
 extern boolean sendpause;
 
+#ifdef __PSP__
+// Joystick buttons the game ignores until they are released: the ones held
+// when the menu closed (Cross/Circle dismissing it), so that press doesn't
+// also fire or switch weapons. Set by D_ProcessEvents.
+extern int psp_suppressed_buttons;
+#endif
+
 
 #endif
 

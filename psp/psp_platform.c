@@ -14,6 +14,7 @@
 #include <pspdisplay.h>
 #include <pspiofilemgr.h>
 #include <pspkernel.h>
+#include <psploadexec_kernel.h>
 #include <psppower.h>
 
 #include "SDL.h"
@@ -105,8 +106,72 @@ static int CallbackThread(SceSize args, void *argp)
     return 0;
 }
 
+// The EBOOT's own path (argv[0]), and whether exit() should start it again
+// (Quit Game returns to the game picker) instead of going to the XMB.
+static char eboot_path[256];
+static int restart_requested;
+
+// ARK-4 (psp_sysctrl.S). Raises the permission level itself, so a game can
+// call it; ARK's own xMenu launches homebrew this way.
+int sctrlKernelLoadExecVSHWithApitype(int apitype, const char *file,
+                                      struct SceKernelLoadExecVSHParam *param);
+
+#define APITYPE_MS2     0x141   // homebrew on the memory stick
+#define APITYPE_EF2     0x152   // homebrew on a PSP Go's internal storage
+
+void PSP_RequestRestart(void)
+{
+    restart_requested = 1;
+}
+
+// Starts this EBOOT again from the beginning if PSP_RequestRestart was
+// called. Only returns if not requested or if that failed.
+void PSP_RestartIfRequested(void)
+{
+    struct SceKernelLoadExecVSHParam param;
+    char prev[sizeof(log_path) + 8];
+    char *dot;
+    int ret, apitype;
+
+    if (!restart_requested || eboot_path[0] == '\0')
+    {
+        return;
+    }
+
+    printf("Restarting %s for the game picker\n", eboot_path);
+    fflush(stdout);
+
+    // The new run starts a new log: keep this one as doompsp_log_prev.txt.
+    snprintf(prev, sizeof(prev), "%s", log_path);
+    dot = strrchr(prev, '.');
+    if (dot != NULL)
+    {
+        snprintf(dot, sizeof(prev) - (dot - prev), "_prev.txt");
+        sceIoRemove(prev);
+        sceIoRename(log_path, prev);
+    }
+
+    // sceKernelLoadExec refuses this from a game (0x80020149, illegal
+    // permission: hardware test on ARK-4).
+    apitype = strncmp(eboot_path, "ef0:", 4) == 0 ? APITYPE_EF2
+                                                  : APITYPE_MS2;
+    memset(&param, 0, sizeof(param));
+    param.size = sizeof(param);
+    param.args = strlen(eboot_path) + 1;
+    param.argp = eboot_path;
+    param.key = "game";
+    ret = sctrlKernelLoadExecVSHWithApitype(apitype, eboot_path, &param);
+
+    printf("Restart: sctrlKernelLoadExecVSHWithApitype(0x%x) failed "
+           "(0x%08x); exiting\n", apitype, ret);
+    fflush(stdout);
+}
+
 // exit() returns to the XMB through here. Registered first, so it runs
 // after all of the game's own atexit handlers.
+// Note: pspsdk's libcglue exit() goes straight to _exit without running
+// atexit handlers, so this may never run; don't put anything needed here
+// (the restart is called from I_Quit instead).
 static void ExitToXMB(void)
 {
     fflush(stdout);
@@ -179,6 +244,10 @@ void PSP_Init(int argc, char **argv)
     // IWADs, config, saves and the log all live next to the EBOOT.
     if (argc > 0 && argv[0] != NULL)
     {
+        if (strchr(argv[0], ':') != NULL)
+        {
+            snprintf(eboot_path, sizeof(eboot_path), "%s", argv[0]);
+        }
         snprintf(dir, sizeof(dir), "%s", argv[0]);
         slash = strrchr(dir, '/');
         if (slash != NULL)

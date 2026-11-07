@@ -62,6 +62,8 @@
 #include "m_menu.h"
 
 #ifdef __PSP__
+#include <math.h>
+#include "psp_platform.h"
 #include "i_joystick.h"
 #include "i_video.h"
 #include "m_config.h"
@@ -629,6 +631,15 @@ void M_DrawSave(void)
 	M_WriteText(LoadDef.x,LoadDef.y+LINEHEIGHT*i,savegamestrings[i]);
     }
 	
+#ifdef __PSP__
+    {
+        const char *hint = "{T} rename";
+
+        M_WriteText(SCREENWIDTH / 2 - M_StringWidth(hint) / 2,
+                    LoadDef.y + LINEHEIGHT * load_end + 4, hint);
+    }
+#endif
+
     if (saveStringEnter)
     {
 	i = M_StringWidth(savegamestrings[saveSlot]);
@@ -680,12 +691,147 @@ static void SetDefaultSaveName(int slot)
     joypadSave = false;
 }
 
+#ifdef __PSP__
+//
+// PSP saving (user's design): a new slot asks for a name with the system
+// keyboard; a used slot asks to confirm overwriting it (the list hides
+// behind the prompt); Triangle renames a used slot. The menu stays on the
+// save list afterwards.
+//
+
+#include "psp_osk.h"
+
+static int psp_save_slot;
+static char psp_save_prompt[128];
+
+// Extra space (px) below one line of a message (-1: none); reset by
+// M_StartMessage, so set it after.
+static int psp_message_gap_line = -1;
+#define PSP_MESSAGE_GAP 3
+
+// Set by a message routine to go back to the menu instead of closing it.
+static boolean psp_message_keeps_menu;
+
+static void M_PSPSave(int slot)
+{
+    G_SaveGame(slot, savegamestrings[slot]);
+    LoadMenu[slot].status = 1;
+
+    // PICK QUICKSAVE SLOT YET?
+    if (quickSaveSlot == -2)
+    {
+        quickSaveSlot = slot;
+    }
+
+    // Saving closes the menu, as in vanilla (user's choice).
+    M_ClearMenus();
+}
+
+// Yes saves (and the menu closes); No goes back to the save list.
+static void M_PSPOverwriteResponse(int key)
+{
+    if (key == key_menu_confirm)
+    {
+        M_PSPSave(psp_save_slot);
+    }
+    else
+    {
+        psp_message_keeps_menu = true;
+    }
+}
+
+static void M_PSPSaveSelect(int choice)
+{
+    char name[SAVESTRINGSIZE];
+
+    if (LoadMenu[choice].status)
+    {
+        // The user's wording, on two lines; the name goes on a line of its
+        // own only if the first line wouldn't fit the screen.
+        psp_save_slot = choice;
+        M_snprintf(psp_save_prompt, sizeof(psp_save_prompt),
+                   "do you wish to overwrite %s?", savegamestrings[choice]);
+        if (M_StringWidth(psp_save_prompt) <= SCREENWIDTH)
+        {
+            M_StringConcat(psp_save_prompt, "\nyes {X} no {O}",
+                           sizeof(psp_save_prompt));
+        }
+        else
+        {
+            M_snprintf(psp_save_prompt, sizeof(psp_save_prompt),
+                       "do you wish to overwrite\n%s?\nyes {X} no {O}",
+                       savegamestrings[choice]);
+        }
+        M_StartMessage(psp_save_prompt, M_PSPOverwriteResponse, true);
+        // 3 px (user's choice) between the question and the answers.
+        psp_message_gap_line = strchr(strchr(psp_save_prompt, '\n') + 1,
+                                      '\n') != NULL ? 1 : 0;
+        return;
+    }
+
+    // Start from the map's name, as chocolate-doom's joypad saves do.
+    SetDefaultSaveName(choice);
+    if (PSP_OskInput("SAVE NAME", savegamestrings[choice], name,
+                     sizeof(name)))
+    {
+        M_StringCopy(savegamestrings[choice], name, SAVESTRINGSIZE);
+        M_PSPSave(choice);
+    }
+    else
+    {
+        M_StringCopy(savegamestrings[choice], EMPTYSTRING, SAVESTRINGSIZE);
+    }
+}
+
+// Triangle on the save list: rename a used slot. Only the name at the start
+// of the save file is rewritten; the saved game itself stays as it was.
+static void M_PSPRenameSave(int slot)
+{
+    char name[SAVESTRINGSIZE], desc[SAVESTRINGSIZE];
+    FILE *f;
+
+    if (!LoadMenu[slot].status)
+    {
+        return;
+    }
+
+    S_StartSound(NULL, sfx_pistol);
+    if (!PSP_OskInput("RENAME SAVE", savegamestrings[slot], name,
+                      sizeof(name)))
+    {
+        return;
+    }
+
+    memset(desc, 0, sizeof(desc));
+    M_StringCopy(desc, name, sizeof(desc));
+
+    f = M_fopen(P_SaveGameFile(slot), "r+b");
+    if (f == NULL || fwrite(desc, 1, SAVESTRINGSIZE, f) != SAVESTRINGSIZE)
+    {
+        printf("M_PSPRenameSave: can't rename %s\n", P_SaveGameFile(slot));
+    }
+    else
+    {
+        M_StringCopy(savegamestrings[slot], desc, SAVESTRINGSIZE);
+    }
+    if (f != NULL)
+    {
+        fclose(f);
+    }
+}
+#endif
+
 //
 // User wants to save. Start string input for M_Responder
 //
 void M_SaveSelect(int choice)
 {
     int x, y;
+
+#ifdef __PSP__
+    M_PSPSaveSelect(choice);
+    return;
+#endif
 
     // we are going to be intercepting all chars
     saveStringEnter = 1;
@@ -1104,6 +1250,170 @@ static void M_PSPDrawArrow(int cx, int y, boolean up)
         for (x = cx - half; x <= cx + half; ++x)
         {
             I_VideoBuffer[(y + row) * SCREENWIDTH + x] = 176;
+        }
+    }
+}
+
+// Button glyphs for menu text ("{X}" Cross, "{O}" Circle, "{T}" Triangle,
+// "{S}" Square; see M_WriteText): Remapper's and the game picker's dark round
+// badge with the symbol in its colour, built once from the palette colours
+// nearest to theirs. The badge edge is hard (the
+// 2D layer can't blend with what's under it); the cross is anti-aliased
+// against the badge.
+#define PSP_GLYPH_SIZE      11      // badge diameter; text is 7 px tall
+#define PSP_GLYPH_ADVANCE   PSP_GLYPH_SIZE
+
+static int M_PSPNearestColor(const byte *pal, int r, int g, int b)
+{
+    int i, best = 0, best_d = 0x7fffffff;
+
+    for (i = 0; i < 256; ++i)
+    {
+        int dr = pal[i * 3] - r, dg = pal[i * 3 + 1] - g, db = pal[i * 3 + 2] - b;
+        int d = dr * dr + dg * dg + db * db;
+
+        // Skip the native widescreen's transparent index.
+        if (i != 251 && d < best_d)
+        {
+            best = i;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+static float M_PSPSegmentDist(float px, float py, float ax, float ay,
+                              float bx, float by)
+{
+    float dx = bx - ax, dy = by - ay;
+    float t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy);
+
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    dx = px - (ax + t * dx);
+    dy = py - (ay + t * dy);
+    return sqrtf(dx * dx + dy * dy);
+}
+
+// Button glyph kinds, in "{X}" "{O}" "{T}" "{S}" order.
+#define PSP_GLYPH_KINDS     4
+
+static int M_PSPGlyphKind(char c)
+{
+    switch (c)
+    {
+        case 'X': return 0;     // Cross
+        case 'O': return 1;     // Circle
+        case 'T': return 2;     // Triangle
+        case 'S': return 3;     // Square
+        default:  return -1;
+    }
+}
+
+// Whether s starts with a glyph token ("{X}" etc.).
+static boolean M_PSPIsGlyph(const char *s)
+{
+    return s[0] == '{' && M_PSPGlyphKind(s[1]) >= 0 && s[2] == '}';
+}
+
+// Distance from p to the symbol's centre line (cx, cy: badge centre).
+static float M_PSPSymbolDist(int kind, float px, float py, float c)
+{
+    float d, e;
+
+    switch (kind)
+    {
+        case 0:     // two diagonal arms
+            d = M_PSPSegmentDist(px, py, c - 2.6f, c - 2.6f, c + 2.6f, c + 2.6f);
+            e = M_PSPSegmentDist(px, py, c - 2.6f, c + 2.6f, c + 2.6f, c - 2.6f);
+            return d < e ? d : e;
+
+        case 1:     // ring
+            d = sqrtf((px - c) * (px - c) + (py - c) * (py - c)) - 2.7f;
+            return d < 0 ? -d : d;
+
+        case 2:     // hollow equilateral triangle, corners 3.7 from centre
+        {
+            float r = 3.7f, ax = c, ay = c - r;
+            float bx = c - 0.866f * r, by = c + 0.5f * r;
+            float qx = c + 0.866f * r, qy = c + 0.5f * r;
+
+            d = M_PSPSegmentDist(px, py, ax, ay, bx, by);
+            e = M_PSPSegmentDist(px, py, bx, by, qx, qy);
+            if (e < d) d = e;
+            e = M_PSPSegmentDist(px, py, qx, qy, ax, ay);
+            return e < d ? e : d;
+        }
+
+        default:    // square outline, half-size 2.5
+            d = fabsf(px - c);
+            e = fabsf(py - c);
+            d = (d > e ? d : e) - 2.5f;
+            return d < 0 ? -d : d;
+    }
+}
+
+// A button glyph (kind: M_PSPGlyphKind) at x, y, where the text line starts
+// (its top row); the badge is centred on the text's middle row.
+static void M_PSPDrawGlyph(int kind, int x, int y)
+{
+    // Remapper's symbol colours: Cross, Circle, Triangle, Square.
+    static const int colors[PSP_GLYPH_KINDS][3] =
+    {
+        { 0x8c, 0xb8, 0xff }, { 0xff, 0x70, 0x70 },
+        { 0x55, 0xe0, 0xb0 }, { 0xf5, 0x92, 0xe0 },
+    };
+    // -1: outside the badge.
+    static short glyphs[PSP_GLYPH_KINDS][PSP_GLYPH_SIZE][PSP_GLYPH_SIZE];
+    static boolean built = false;
+    int i, j, k;
+
+    if (!built)
+    {
+        const byte *pal = W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE);
+        float c = PSP_GLYPH_SIZE / 2.0f, r = PSP_GLYPH_SIZE / 2.0f;
+        float th = 0.8f;                // stroke half-width
+
+        for (k = 0; k < PSP_GLYPH_KINDS; ++k)
+        {
+            for (j = 0; j < PSP_GLYPH_SIZE; ++j)
+            {
+                for (i = 0; i < PSP_GLYPH_SIZE; ++i)
+                {
+                    float px = i + 0.5f, py = j + 0.5f, a;
+
+                    if ((px - c) * (px - c) + (py - c) * (py - c) > r * r)
+                    {
+                        glyphs[k][j][i] = -1;
+                        continue;
+                    }
+
+                    a = th + 0.5f - M_PSPSymbolDist(k, px, py, c);
+                    if (a < 0) a = 0;
+                    if (a > 1) a = 1;
+
+                    // On the badge, 0x3a404c.
+                    glyphs[k][j][i] = M_PSPNearestColor(pal,
+                        (int) (0x3a + (colors[k][0] - 0x3a) * a),
+                        (int) (0x40 + (colors[k][1] - 0x40) * a),
+                        (int) (0x4c + (colors[k][2] - 0x4c) * a));
+                }
+            }
+        }
+        built = true;
+    }
+
+    y += 3 - PSP_GLYPH_SIZE / 2;
+    for (j = 0; j < PSP_GLYPH_SIZE; ++j)
+    {
+        for (i = 0; i < PSP_GLYPH_SIZE; ++i)
+        {
+            if (glyphs[kind][j][i] >= 0 && x + i >= 0 && x + i < SCREENWIDTH
+             && y + j >= 0 && y + j < SCREENHEIGHT)
+            {
+                I_VideoBuffer[(y + j) * SCREENWIDTH + x + i] =
+                    glyphs[kind][j][i];
+            }
         }
     }
 }
@@ -1600,6 +1910,10 @@ void M_QuitResponse(int key)
 	    S_StartSound(NULL,quitsounds[(gametic>>2)&7]);
 	I_WaitVBL(105);
     }
+#ifdef __PSP__
+    // Quit Game goes back to the game picker (HOME still leaves to the XMB).
+    PSP_RequestRestart();
+#endif
     I_Quit ();
 }
 
@@ -1627,8 +1941,14 @@ static const char *M_SelectEndMessage(void)
 
 void M_QuitDOOM(int choice)
 {
+#ifdef __PSP__
+    // Quit Game returns to the game picker; {X} is the Cross glyph.
+    DEH_snprintf(endstring, sizeof(endstring), "%s\n\n(press {X} to quit)",
+                 DEH_String(M_SelectEndMessage()));
+#else
     DEH_snprintf(endstring, sizeof(endstring), "%s\n\n" DOSY,
                  DEH_String(M_SelectEndMessage()));
+#endif
 
     M_StartMessage(endstring,M_QuitResponse,true);
 }
@@ -1733,6 +2053,9 @@ M_StartMessage
 {
     messageLastMenuActive = menuactive;
     messageToPrint = 1;
+#ifdef __PSP__
+    psp_message_gap_line = -1;
+#endif
     messageString = string;
     messageRoutine = routine;
     messageNeedsInput = input;
@@ -1752,6 +2075,14 @@ int M_StringWidth(const char *string)
 	
     for (i = 0;i < strlen(string);i++)
     {
+#ifdef __PSP__
+        if (M_PSPIsGlyph(string + i))
+        {
+            w += PSP_GLYPH_ADVANCE;
+            i += 2;
+            continue;
+        }
+#endif
 	c = toupper(string[i]) - HU_FONTSTART;
 	if (c < 0 || c >= HU_FONTSIZE)
 	    w += 4;
@@ -1813,6 +2144,15 @@ M_WriteText
 	    cy += 12;
 	    continue;
 	}
+#ifdef __PSP__
+        if (M_PSPIsGlyph(ch - 1))
+        {
+            M_PSPDrawGlyph(M_PSPGlyphKind(ch[0]), cx, cy);
+            cx += PSP_GLYPH_ADVANCE;
+            ch += 2;
+            continue;
+        }
+#endif
 		
 	c = toupper(c) - HU_FONTSTART;
 	if (c < 0 || c>= HU_FONTSIZE)
@@ -1959,11 +2299,20 @@ boolean M_Responder (event_t* ev)
             // PSP convention: Cross confirms, Circle goes back.
 #define MENU_JOYB_CONFIRM 0
 #define MENU_JOYB_BACK    1
+#define MENU_JOYB_RENAME  3     // Triangle, on the save list
 #else
 #define MENU_JOYB_CONFIRM joybfire
 #define MENU_JOYB_BACK    joybuse
 #endif
 
+#ifdef __PSP__
+            if (JOY_BUTTON_PRESSED(MENU_JOYB_RENAME) && currentMenu == &SaveDef
+             && !messageToPrint && !saveStringEnter)
+            {
+                M_PSPRenameSave(itemOn);
+                return true;
+            }
+#endif
             if (JOY_BUTTON_PRESSED(MENU_JOYB_CONFIRM))
             {
                 // Simulate a 'Y' keypress when Doom show a Y/N dialog with Fire button.
@@ -2156,6 +2505,14 @@ boolean M_Responder (event_t* ev)
 	if (messageRoutine)
 	    messageRoutine(key);
 
+#ifdef __PSP__
+        if (psp_message_keeps_menu)
+        {
+            psp_message_keeps_menu = false;
+            menuactive = true;
+        }
+        else
+#endif
 	menuactive = false;
 	S_StartSound(NULL,sfx_swtchx);
 	return true;
@@ -2494,6 +2851,9 @@ void M_Drawer (void)
     char		string[80];
     const char          *name;
     int			start;
+#ifdef __PSP__
+    int                 line;
+#endif
 
     inhelpscreens = false;
     
@@ -2502,6 +2862,13 @@ void M_Drawer (void)
     {
 	start = 0;
 	y = SCREENHEIGHT/2 - M_StringHeight(messageString) / 2;
+#ifdef __PSP__
+        if (psp_message_gap_line >= 0)
+        {
+            y -= PSP_MESSAGE_GAP / 2;
+        }
+        line = 0;
+#endif
 	while (messageString[start] != '\0')
 	{
 	    boolean foundnewline = false;
@@ -2532,6 +2899,12 @@ void M_Drawer (void)
 	    x = SCREENWIDTH/2 - M_StringWidth(string) / 2;
 	    M_WriteText(x, y, string);
 	    y += SHORT(hu_font[0]->height);
+#ifdef __PSP__
+            if (line++ == psp_message_gap_line)
+            {
+                y += PSP_MESSAGE_GAP;
+            }
+#endif
 	}
 
 	return;

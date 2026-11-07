@@ -533,7 +533,29 @@ static void DrawSideFill(float x0, float y0, float x1, float y1)
                    2, 0, v);
 }
 
+static void PresentFrame(void (*overlay)(void));
+
 void PSPVideo_Present(void)
+{
+    PresentFrame(NULL);
+}
+
+int PSPVideo_Active(void)
+{
+    return initialized;
+}
+
+int PSPVideo_PresentOverlay(void (*overlay)(void))
+{
+    if (!initialized)
+    {
+        return 0;
+    }
+    PresentFrame(overlay);
+    return 1;
+}
+
+static void PresentFrame(void (*overlay)(void))
 {
     int native = layer3d != NULL;
 
@@ -705,7 +727,17 @@ void PSPVideo_Present(void)
     }
     layer3d_fresh = 0;
 
-    if (swap_thread >= 0)
+    if (overlay != NULL)
+    {
+        // A system dialog (on-screen keyboard) draws over this frame: our
+        // drawing first, then the dialog's, then show both, as the pspsdk
+        // utility samples do.
+        sceGuSync(GU_SYNC_FINISH, GU_SYNC_WAIT);
+        overlay();
+        sceDisplayWaitVblankStart();
+        FinishFrame();
+    }
+    else if (swap_thread >= 0)
     {
         gpu_pending = 1;
         sceKernelSignalSema(sema_submitted, 1);

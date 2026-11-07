@@ -14,6 +14,14 @@
 // into that folder.
 void PSP_Init(int argc, char **argv);
 
+// Makes I_Quit start the EBOOT again (back to the game picker) instead of
+// returning to the XMB. Falls back to the XMB if that fails.
+void PSP_RequestRestart(void);
+
+// Called by I_Quit after its exit functions: relaunches the EBOOT if a
+// restart was requested. Returns only if not requested or if it failed.
+void PSP_RestartIfRequested(void);
+
 // Append raw text to the log file with a single open/write/close.
 void PSP_LogAppend(const char *buf, int len);
 

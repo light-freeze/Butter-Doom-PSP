@@ -161,8 +161,23 @@ void D_ProcessEvents (void)
 	
     while ((ev = D_PopEvent()) != NULL)
     {
+#ifdef __PSP__
+        boolean was_menu = menuactive;
+
+	if (M_Responder (ev))
+        {
+            // The button that closed the menu (Cross/Circle) is still down:
+            // keep it from the game until it is released.
+            if (was_menu && !menuactive)
+            {
+                psp_suppressed_buttons = I_PSPHeldButtons();
+            }
+	    continue;               // menu ate the event
+        }
+#else
 	if (M_Responder (ev))
 	    continue;               // menu ate the event
+#endif
 	G_Responder (ev);
     }
 }

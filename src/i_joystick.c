@@ -58,6 +58,11 @@ static int psp_controls_version = 0;
 // Buttons down at the previous joystick event (for event_t data7).
 static int psp_last_buttons = 0;
 
+int I_PSPHeldButtons(void)
+{
+    return psp_last_buttons;
+}
+
 // Analog nub dead zone, percent of full deflection. Replaces
 // joystick_x/y_dead_zone (33) for the nub, which is read raw: SDL's PSP
 // driver passes it through an S-curve that, with the 33% dead zone on

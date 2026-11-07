@@ -902,7 +902,10 @@ static void DrawScreen(int selected, int any)
             FillRect(x, y, TILE_W, TILE_H, COLOR_MISSING);
             if (!games[i].present)
             {
-                DrawTextCentred(x + TILE_W / 2, y + TILE_H / 2 - 4,
+                // The game's name, then NOT FOUND, centred together.
+                DrawTextCentred(x + TILE_W / 2, y + TILE_H / 2 - 10,
+                                games[i].label, 1, 140);
+                DrawTextCentred(x + TILE_W / 2, y + TILE_H / 2 + 3,
                                 "NOT FOUND", 1, 140);
             }
             else
