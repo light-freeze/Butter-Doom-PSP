@@ -823,6 +823,43 @@ static boolean MP3_MusicIsPlaying(void)
     return playing != 0;
 }
 
+void PSPMp3_PreviewPlay(const char *path, int vol)
+{
+    if (!module_ok && !MP3_Init())
+    {
+        return;
+    }
+
+    MP3_SetMusicVolume(vol);
+    if (path == NULL)
+    {
+        MP3_StopSong();
+        return;
+    }
+    playing = 1;
+    PostRequest(path, 1, 1);
+}
+
+void PSPMp3_PreviewEnd(void)
+{
+    if (!module_ok)
+    {
+        return;
+    }
+
+    MP3_Shutdown();
+
+    // A fresh start for the engine's init: no request left for its new
+    // thread, and the system modules unloaded so the memory they took
+    // before the zone was sized is free again.
+    req_serial = 0;
+    req_play = 0;
+    playing = 0;
+    paused = 0;
+    sceUtilityUnloadModule(PSP_MODULE_AV_MP3);
+    sceUtilityUnloadModule(PSP_MODULE_AV_AVCODEC);
+}
+
 const music_module_t music_psp_mp3_module =
 {
     NULL,

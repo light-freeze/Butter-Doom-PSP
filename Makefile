@@ -42,7 +42,7 @@ LIBDIR  =
 LDFLAGS =
 LIBS = -lSDL2_mixer -lvorbisfile -lvorbis -logg -lmodplug -lstdc++ \
        -lSDL2 -lGL -lpspvram -lpspaudio -lpspvfpu -lpspdisplay -lpspgu -lpspge \
-       -lpsphprm -lpspctrl -lpsppower -lpspmp3 -lpsputility -lpsprtc -lm
+       -lpsphprm -lpspctrl -lpsppower -lpspmp3 -lpsputility -lpsprtc -lpng -lz -lm
 
 EXTRA_TARGETS   = EBOOT.PBP
 PSP_EBOOT_TITLE = Chocolate Doom

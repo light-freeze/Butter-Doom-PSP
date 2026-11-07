@@ -713,6 +713,38 @@ static const char *GetSubstituteMusicFile(void *data, size_t data_len)
     return filename;
 }
 
+#ifdef __PSP__
+// The built-in file name ("d_e1m1.{ext}") for a music lump, or NULL; used
+// by the game picker before this module is set up.
+const char *I_MP_KnownMusicFile(const void *data, size_t data_len)
+{
+    sha1_context_t context;
+    sha1_digest_t hash;
+    char hash_str[sizeof(sha1_digest_t) * 2 + 1];
+    unsigned int i;
+
+    SHA1_Init(&context);
+    SHA1_Update(&context, (byte *) data, data_len);
+    SHA1_Final(hash, &context);
+
+    for (i = 0; i < sizeof(sha1_digest_t); ++i)
+    {
+        M_snprintf(hash_str + i * 2, sizeof(hash_str) - i * 2,
+                   "%02x", hash[i]);
+    }
+
+    for (i = 0; i < arrlen(known_filenames); ++i)
+    {
+        if (M_StringStartsWith(hash_str, known_filenames[i].hash_prefix))
+        {
+            return known_filenames[i].filename;
+        }
+    }
+
+    return NULL;
+}
+#endif
+
 static char *GetFullPath(const char *musicdir, const char *path)
 {
     char *result;

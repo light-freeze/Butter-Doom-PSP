@@ -1,39 +1,60 @@
 //
 // DoomPSP game picker. See psp_launcher.h.
 //
-// A text list on the debug screen for now (larger pictures can replace it
-// later). It runs before the engine and before the GPU is set up; the
-// engine's own video init takes the display over afterwards.
+// Four tiles across the screen, one per game, over a darkened backdrop of
+// the selected game's picture. A tile's picture is launcher/<game>.png if
+// the player has put one there (any size; cropped to fit), otherwise the
+// game's own title screen (TITLEPIC) read from its WAD with the WAD's
+// palette. Text uses Doom's HUD font from the first WAD found, or the debug
+// font if there is none.
+//
+// It runs before the engine and before the GPU is set up, so it draws in
+// software into a RAM canvas and copies that to the display. Everything is
+// freed before returning, so the engine's zone (sized from the largest free
+// block) doesn't shrink.
 //
 
 #ifdef __PSP__
 
+#include <ctype.h>
+#include <malloc.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
+#include <png.h>
+
+#include <pspaudio.h>
 #include <pspctrl.h>
-#include <pspdebug.h>
 #include <pspdisplay.h>
+#include <pspge.h>
 #include <pspkernel.h>
 
 #include "psp_launcher.h"
+#include "psp_mp3music.h"
 
 typedef struct
 {
     const char *iwad;       // standard IWAD file name
-    const char *title;
+    const char *name;       // folder name: saves/<name>/, music/<name>/
+    const char *title;      // full title
+    const char *label;      // under the tile
+    const char *music;      // music lump played while highlighted
     int present;
+    char music_path[192];   // its music pack .mp3 (absolute), or ""
 } game_t;
 
 static game_t games[] =
 {
-    { "doom.wad",     "Doom" },
-    { "doom2.wad",    "Doom II: Hell on Earth" },
-    { "tnt.wad",      "Final Doom: TNT: Evilution" },
-    { "plutonia.wad", "Final Doom: The Plutonia Experiment" },
+    { "doom.wad",     "doom",     "DOOM",                               "DOOM",     "D_E1M1" },
+    { "doom2.wad",    "doom2",    "DOOM II: HELL ON EARTH",             "DOOM II",  "D_IN_CIT" },
+    { "tnt.wad",      "tnt",      "FINAL DOOM: TNT: EVILUTION",         "TNT",      "D_RUNNIN" },
+    { "plutonia.wad", "plutonia", "FINAL DOOM: THE PLUTONIA EXPERIMENT", "PLUTONIA", "D_RUNNIN" },
 };
 
 #define NUM_GAMES ((int) (sizeof(games) / sizeof(games[0])))
@@ -41,16 +62,64 @@ static game_t games[] =
 // The last game chosen, so the cursor starts there next time.
 #define LAST_GAME_FILE "last_game.txt"
 
-// Debug screen colours (0xAABBGGRR).
-#define COLOR_TITLE     0xFF40C0FF      // orange
-#define COLOR_TEXT      0xFFFFFFFF
-#define COLOR_SELECTED  0xFF00FFFF      // yellow
-#define COLOR_MISSING   0xFF606060      // gray
-#define COLOR_HINT      0xFFA0A0A0
+#define SCREEN_W    480
+#define SCREEN_H    272
+#define BUF_W       512     // display line stride in pixels
 
-#define LIST_ROW 8      // text row of the first game
+// Layout.
+#define TILE_W      104     // 4:3, like the title screens
+#define TILE_H      78
+#define TILE_GAP    12
+#define TILE_X0     ((SCREEN_W - (4 * TILE_W + 3 * TILE_GAP)) / 2)
+#define TILE_Y      74
+#define TILE_RAISE  6       // the selected tile sits this much higher
+#define BORDER      3
+#define HINT_CY     252     // centre row of the button hints
+
+// Colours are 0xAABBGGRR (the PSP's 8888 layout, PNG RGBA bytes too).
+#define RGB(r, g, b) (0xFF000000u | ((b) << 16) | ((g) << 8) | (r))
+#define COLOR_BORDER    RGB(255, 200, 40)
+#define COLOR_MISSING   RGB(40, 40, 40)
+
+typedef unsigned int pixel32;
+
+// An RGBA picture and the shape it is meant to be shown at (Doom's 320x200
+// pictures are 4:3 on screen, so their pixels aren't square).
+typedef struct
+{
+    int w, h;
+    float aspect;           // displayed width / height
+    int ox, oy;             // a patch's left/top offsets (drawn at x-ox, y-oy)
+    pixel32 *pix;
+} image_t;
+
+typedef struct
+{
+    image_t backdrop;       // SCREEN_W x SCREEN_H, darkened
+    image_t tile;           // TILE_W x TILE_H
+} game_art_t;
+
+static game_art_t art[NUM_GAMES];
+
+// Doom's HUD font, '!' to '_' (STCFN033-095).
+#define FONT_FIRST  33
+#define FONT_COUNT  63
+static image_t font[FONT_COUNT];
+static int have_font;
+
+// The debug screen's 8x8 font (libpspdebug), when no WAD has a font.
+extern unsigned char msx[];
+
+static pixel32 *canvas;     // BUF_W x SCREEN_H
+
+// DrawText: the HUD font in Remapper's text colour instead of its own red.
+static int text_white;
 
 static char game_name[32];
+
+//
+// Files.
+//
 
 static int FileExists(const char *name)
 {
@@ -107,61 +176,1180 @@ static void WriteLastGame(int i)
     }
 }
 
-static void DrawEntry(int i, int selected)
-{
-    pspDebugScreenSetXY(4, LIST_ROW + i * 2);
+//
+// WAD lumps.
+//
 
-    if (!games[i].present)
+typedef struct
+{
+    FILE *f;
+    int numlumps;
+    unsigned char *dir;     // 16 bytes per lump: pos, size, name[8]
+} wad_t;
+
+static int ReadLE32(const unsigned char *p)
+{
+    return p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24);
+}
+
+static int ReadLE16(const unsigned char *p)
+{
+    return (short) (p[0] | (p[1] << 8));
+}
+
+static int WadOpen(wad_t *wad, const char *path)
+{
+    unsigned char header[12];
+    int dirpos;
+
+    memset(wad, 0, sizeof(*wad));
+    wad->f = fopen(path, "rb");
+    if (wad->f == NULL)
     {
-        pspDebugScreenSetTextColor(COLOR_MISSING);
-        pspDebugScreenPrintf("  %-36s %-13s not found", games[i].title,
-                             games[i].iwad);
+        return 0;
+    }
+
+    if (fread(header, 1, 12, wad->f) != 12 || memcmp(header + 1, "WAD", 3))
+    {
+        fclose(wad->f);
+        return 0;
+    }
+
+    wad->numlumps = ReadLE32(header + 4);
+    dirpos = ReadLE32(header + 8);
+    wad->dir = malloc(wad->numlumps * 16);
+    if (wad->dir == NULL || fseek(wad->f, dirpos, SEEK_SET) != 0
+     || fread(wad->dir, 16, wad->numlumps, wad->f)
+          != (size_t) wad->numlumps)
+    {
+        free(wad->dir);
+        fclose(wad->f);
+        return 0;
+    }
+
+    return 1;
+}
+
+static void WadClose(wad_t *wad)
+{
+    free(wad->dir);
+    fclose(wad->f);
+}
+
+// The named lump, malloc'd (NULL if absent); *size gets its length.
+static unsigned char *WadRead(wad_t *wad, const char *name, int *size)
+{
+    int i;
+
+    // Last match wins, as in the engine.
+    for (i = wad->numlumps - 1; i >= 0; --i)
+    {
+        const unsigned char *d = wad->dir + i * 16;
+
+        if (strncasecmp((const char *) d + 8, name, 8) == 0)
+        {
+            int len = ReadLE32(d + 4);
+            unsigned char *buf = malloc(len > 0 ? len : 1);
+
+            if (buf == NULL || fseek(wad->f, ReadLE32(d), SEEK_SET) != 0
+             || fread(buf, 1, len, wad->f) != (size_t) len)
+            {
+                free(buf);
+                return NULL;
+            }
+            *size = len;
+            return buf;
+        }
+    }
+
+    return NULL;
+}
+
+static int ReadPalette(wad_t *wad, pixel32 *pal)
+{
+    int size, i;
+    unsigned char *p = WadRead(wad, "PLAYPAL", &size);
+
+    if (p == NULL || size < 768)
+    {
+        free(p);
+        return 0;
+    }
+    for (i = 0; i < 256; ++i)
+    {
+        pal[i] = RGB(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
+    }
+    free(p);
+    return 1;
+}
+
+// A Doom picture (patch) to RGBA, transparent where it has no pixels.
+static int DecodePatch(const unsigned char *data, int size,
+                       const pixel32 *pal, image_t *img, float aspect)
+{
+    int w, h, x;
+
+    if (size < 8)
+    {
+        return 0;
+    }
+    w = ReadLE16(data);
+    h = ReadLE16(data + 2);
+    if (w <= 0 || h <= 0 || w > 1024 || h > 1024 || size < 8 + 4 * w)
+    {
+        return 0;
+    }
+
+    img->w = w;
+    img->h = h;
+    img->ox = ReadLE16(data + 4);
+    img->oy = ReadLE16(data + 6);
+    img->aspect = aspect > 0 ? aspect : (float) w / h;
+    img->pix = calloc(w * h, sizeof(pixel32));
+    if (img->pix == NULL)
+    {
+        return 0;
+    }
+
+    for (x = 0; x < w; ++x)
+    {
+        int pos = ReadLE32(data + 8 + 4 * x);
+
+        while (pos >= 0 && pos < size && data[pos] != 0xFF)
+        {
+            int top, len, y;
+
+            if (pos + 3 > size)
+            {
+                break;
+            }
+            top = data[pos];
+            len = data[pos + 1];
+            if (pos + 3 + len > size)
+            {
+                break;
+            }
+            for (y = 0; y < len && top + y < h; ++y)
+            {
+                img->pix[(top + y) * w + x] = pal[data[pos + 3 + y]];
+            }
+            pos += len + 4;
+        }
+    }
+
+    return 1;
+}
+
+static int LoadPng(const char *path, image_t *img)
+{
+    png_image png;
+
+    memset(&png, 0, sizeof(png));
+    png.version = PNG_IMAGE_VERSION;
+
+    if (!png_image_begin_read_from_file(&png, path))
+    {
+        return 0;
+    }
+
+    png.format = PNG_FORMAT_RGBA;
+    img->pix = malloc(PNG_IMAGE_SIZE(png));
+    if (img->pix == NULL
+     || !png_image_finish_read(&png, NULL, img->pix, 0, NULL))
+    {
+        free(img->pix);
+        img->pix = NULL;
+        png_image_free(&png);
+        return 0;
+    }
+
+    img->w = png.width;
+    img->h = png.height;
+    img->aspect = (float) png.width / png.height;
+    return 1;
+}
+
+//
+// Drawing.
+//
+
+static pixel32 Scale(pixel32 c, int num)      // num/256 brightness
+{
+    unsigned int r = (c & 0xFF) * num >> 8;
+    unsigned int g = ((c >> 8) & 0xFF) * num >> 8;
+    unsigned int b = ((c >> 16) & 0xFF) * num >> 8;
+
+    return (c & 0xFF000000u) | (b << 16) | (g << 8) | r;
+}
+
+// Fill dst (dw x dh, row stride dstride) from the middle of src, cropped to
+// dst's shape (taking src's displayed aspect into account): box filtered
+// when shrinking, bilinear when enlarging.
+static void ResampleCover(const image_t *src, pixel32 *dst, int dw, int dh,
+                          int dstride)
+{
+    float dst_aspect = (float) dw / dh;
+    float sx0 = 0, sy0 = 0, sw = src->w, sh = src->h;
+    float stepx, stepy;
+    int x, y;
+
+    // Crop the source to the destination's shape.
+    if (src->aspect > dst_aspect)
+    {
+        sw = src->w * dst_aspect / src->aspect;
+        sx0 = (src->w - sw) / 2;
     }
     else
     {
-        pspDebugScreenSetTextColor(selected ? COLOR_SELECTED : COLOR_TEXT);
-        pspDebugScreenPrintf("%s %-36s %-13s          ",
-                             selected ? ">" : " ", games[i].title,
-                             games[i].iwad);
+        sh = src->h * src->aspect / dst_aspect;
+        sy0 = (src->h - sh) / 2;
     }
+
+    stepx = sw / dw;
+    stepy = sh / dh;
+
+    for (y = 0; y < dh; ++y)
+    {
+        for (x = 0; x < dw; ++x)
+        {
+            float fx = sx0 + x * stepx, fy = sy0 + y * stepy;
+            unsigned int r = 0, g = 0, b = 0, n = 0;
+
+            if (stepx >= 1.0f && stepy >= 1.0f)
+            {
+                // Average every source pixel the destination pixel covers.
+                int x0 = (int) fx, y0 = (int) fy;
+                int x1 = (int) (fx + stepx), y1 = (int) (fy + stepy);
+                int i, j;
+
+                if (x1 > src->w) x1 = src->w;
+                if (y1 > src->h) y1 = src->h;
+                if (x1 <= x0) x1 = x0 + 1;
+                if (y1 <= y0) y1 = y0 + 1;
+
+                for (j = y0; j < y1; ++j)
+                {
+                    for (i = x0; i < x1; ++i)
+                    {
+                        pixel32 c = src->pix[j * src->w + i];
+
+                        r += c & 0xFF;
+                        g += (c >> 8) & 0xFF;
+                        b += (c >> 16) & 0xFF;
+                        ++n;
+                    }
+                }
+                r /= n;
+                g /= n;
+                b /= n;
+            }
+            else
+            {
+                // Bilinear between the four nearest source pixels.
+                int ix, iy, ix1, iy1;
+                float ax, ay;
+                pixel32 c00, c10, c01, c11;
+
+                fx += stepx / 2 - 0.5f;
+                fy += stepy / 2 - 0.5f;
+                if (fx < 0) fx = 0;
+                if (fy < 0) fy = 0;
+                ix = (int) fx;
+                iy = (int) fy;
+                ax = fx - ix;
+                ay = fy - iy;
+                ix1 = ix + 1 < src->w ? ix + 1 : ix;
+                iy1 = iy + 1 < src->h ? iy + 1 : iy;
+                c00 = src->pix[iy * src->w + ix];
+                c10 = src->pix[iy * src->w + ix1];
+                c01 = src->pix[iy1 * src->w + ix];
+                c11 = src->pix[iy1 * src->w + ix1];
+
+#define LERP2(sh) \
+    ((((c00 >> sh) & 0xFF) * (1 - ax) + ((c10 >> sh) & 0xFF) * ax) * (1 - ay) \
+   + (((c01 >> sh) & 0xFF) * (1 - ax) + ((c11 >> sh) & 0xFF) * ax) * ay)
+                r = (unsigned int) LERP2(0);
+                g = (unsigned int) LERP2(8);
+                b = (unsigned int) LERP2(16);
+#undef LERP2
+            }
+
+            dst[y * dstride + x] = RGB(r, g, b);
+        }
+    }
+}
+
+static void FillRect(int x, int y, int w, int h, pixel32 c)
+{
+    int i, j;
+
+    for (j = y; j < y + h; ++j)
+    {
+        if (j < 0 || j >= SCREEN_H)
+        {
+            continue;
+        }
+        for (i = x; i < x + w; ++i)
+        {
+            if (i >= 0 && i < SCREEN_W)
+            {
+                canvas[j * BUF_W + i] = c;
+            }
+        }
+    }
+}
+
+// An image 1:1 at x, y, brightness num/256.
+static void Blit(const image_t *img, int x, int y, int num)
+{
+    int i, j;
+
+    for (j = 0; j < img->h; ++j)
+    {
+        if (y + j < 0 || y + j >= SCREEN_H)
+        {
+            continue;
+        }
+        for (i = 0; i < img->w; ++i)
+        {
+            pixel32 c = img->pix[j * img->w + i];
+
+            if ((c >> 24) != 0 && x + i >= 0 && x + i < SCREEN_W)
+            {
+                canvas[(y + j) * BUF_W + x + i] =
+                    num >= 256 ? c : Scale(c, num);
+            }
+        }
+    }
+}
+
+static int GlyphWidth(int ch, int scale)
+{
+    if (have_font)
+    {
+        int i = ch - FONT_FIRST;
+
+        if (i < 0 || i >= FONT_COUNT || font[i].pix == NULL)
+        {
+            return 4 * scale;       // space, as in M_WriteText
+        }
+        return font[i].w * scale;
+    }
+    return 8 * scale;
+}
+
+static int TextWidth(const char *s, int scale)
+{
+    int w = 0;
+
+    for (; *s; ++s)
+    {
+        w += GlyphWidth(*s, scale);
+    }
+    return w;
+}
+
+// Text at x, y, each font pixel a scale x scale block, brightness num/256
+// (the HUD font is red; without it the debug font is drawn in grays).
+static void DrawText(int x, int y, const char *s, int scale, int num)
+{
+    for (; *s; ++s)
+    {
+        int ch = *s, i, j, bx, by;
+
+        if (have_font)
+        {
+            const image_t *g;
+
+            if (ch - FONT_FIRST < 0 || ch - FONT_FIRST >= FONT_COUNT
+             || font[ch - FONT_FIRST].pix == NULL)
+            {
+                x += GlyphWidth(ch, scale);
+                continue;
+            }
+            g = &font[ch - FONT_FIRST];
+
+            for (j = 0; j < g->h; ++j)
+            {
+                for (i = 0; i < g->w; ++i)
+                {
+                    pixel32 c = g->pix[j * g->w + i];
+
+                    if ((c >> 24) == 0)
+                    {
+                        continue;
+                    }
+                    if (text_white)
+                    {
+                        unsigned int v = c & 0xFF;  // the font is red
+
+                        c = RGB(v * 0xEC / 255, v * 0xEE / 255,
+                                v * 0xF2 / 255);
+                    }
+                    c = Scale(c, num);
+                    for (by = 0; by < scale; ++by)
+                    {
+                        for (bx = 0; bx < scale; ++bx)
+                        {
+                            // The patch offsets place glyphs like the
+                            // period below the top line, as in V_DrawPatch.
+                            int px = x + (i - g->ox) * scale + bx;
+                            int py = y + (j - g->oy) * scale + by;
+
+                            if (px >= 0 && px < SCREEN_W && py >= 0
+                             && py < SCREEN_H)
+                            {
+                                canvas[py * BUF_W + px] = c;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        else
+        {
+            const unsigned char *rows = msx + (unsigned char) ch * 8;
+            pixel32 c = Scale(RGB(255, 255, 255), num);
+
+            for (j = 0; j < 8; ++j)
+            {
+                for (i = 0; i < 8; ++i)
+                {
+                    if (rows[j] & (0x80 >> i))
+                    {
+                        FillRect(x + i * scale, y + j * scale, scale, scale,
+                                 c);
+                    }
+                }
+            }
+        }
+
+        x += GlyphWidth(ch, scale);
+    }
+}
+
+static void DrawTextCentred(int cx, int y, const char *s, int scale, int num)
+{
+    DrawText(cx - TextWidth(s, scale) / 2, y, s, scale, num);
+}
+
+//
+// Button glyphs, as Remapper draws them (app/src/gfx.c gfx_icon/gfx_pill):
+// a round dark badge with the button's symbol in its colour, or a rounded
+// label for named buttons. Remapper draws them with the GPU; here they are
+// distance fields with one pixel of anti-aliasing.
+//
+
+// Remapper's ICON_PX is 18; the user asked for 20% larger.
+#define ICON_PX         22
+// Between an icon and its text (Remapper: 4 at 18 px, scaled), and between
+// hint groups (written as two or more spaces): 3/4 of the hint's height.
+#define HINT_ICON_GAP   5
+#define HINT_GROUP_GAP  17
+// Hint words (and labels in the rounded buttons): HUD font at 2x, 14 px,
+// centred on the icons' centre row.
+#define HINT_SCALE      2
+#define HINT_TEXT_DY    (-7 * HINT_SCALE / 2)
+#define COLOR_BADGE     RGB(0x3A, 0x40, 0x4C)
+#define COLOR_CROSS     RGB(0x8C, 0xB8, 0xFF)
+
+// Pixel x, y towards colour c by coverage a (0-1).
+static void BlendPixel(int x, int y, pixel32 c, float a)
+{
+    pixel32 *p, d;
+    int n;
+
+    if (a <= 0 || x < 0 || x >= SCREEN_W || y < 0 || y >= SCREEN_H)
+    {
+        return;
+    }
+    p = &canvas[y * BUF_W + x];
+    if (a >= 1)
+    {
+        *p = c;
+        return;
+    }
+
+    n = (int) (a * 256);
+    d = *p;
+#define MIX(sh) (((((d >> sh) & 0xFF) * (256 - n) + ((c >> sh) & 0xFF) * n) \
+                  >> 8) << sh)
+    *p = 0xFF000000u | MIX(16) | MIX(8) | MIX(0);
+#undef MIX
+}
+
+// Distance from p to the segment a-b.
+static float SegmentDist(float px, float py, float ax, float ay, float bx,
+                         float by)
+{
+    float dx = bx - ax, dy = by - ay;
+    float t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy);
+
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    dx = px - (ax + t * dx);
+    dy = py - (ay + t * dy);
+    return sqrtf(dx * dx + dy * dy);
+}
+
+// A segment with round ends, radius r ("capsule"; a disc when a == b), in
+// colour c. Coordinates are pixel edges: pixel (x, y) has its centre at
+// x + 0.5, y + 0.5, as on the GPU.
+static void Capsule(float ax, float ay, float bx, float by, float r,
+                    pixel32 c)
+{
+    int x0 = (int) floorf((ax < bx ? ax : bx) - r - 1);
+    int x1 = (int) ceilf((ax > bx ? ax : bx) + r + 1);
+    int y0 = (int) floorf((ay < by ? ay : by) - r - 1);
+    int y1 = (int) ceilf((ay > by ? ay : by) + r + 1);
+    int x, y;
+
+    for (y = y0; y < y1; ++y)
+    {
+        for (x = x0; x < x1; ++x)
+        {
+            float px = x + 0.5f, py = y + 0.5f, d;
+
+            if (ax == bx && ay == by)
+            {
+                d = sqrtf((px - ax) * (px - ax) + (py - ay) * (py - ay));
+            }
+            else
+            {
+                d = SegmentDist(px, py, ax, ay, bx, by);
+            }
+            d = r + 0.5f - d;
+            BlendPixel(x, y, c, d > 1 ? 1 : d);
+        }
+    }
+}
+
+static int Round(float v)
+{
+    return (int) (v + 0.5f);
+}
+
+// The Cross button: badge left edge x, centre row cy. Same proportions as
+// Remapper's gfx_icon (badge radius 9, arms 4 px from the centre, 2 px
+// strokes with round ends). Returns its width.
+static int DrawCrossIcon(int x, int cy, int size)
+{
+    int r = (size + 1) / 2, cx = x + r;
+    int s = Round(r * 0.6f);
+    int th = Round(size * 0.14f) - 1;
+    int d;
+
+    if (th < 2)
+    {
+        th = 2;
+    }
+    d = Round(s * 0.78f);
+
+    Capsule(cx, cy, cx, cy, r, COLOR_BADGE);
+    Capsule(cx - d, cy - d, cx + d, cy + d, th / 2.0f, COLOR_CROSS);
+    Capsule(cx - d, cy + d, cx + d, cy - d, th / 2.0f, COLOR_CROSS);
+    return size;
+}
+
+// A named button (HOME, START...) as a rounded label. Returns its width.
+static int DrawPill(const char *label, int x, int cy, int size, int draw)
+{
+    int r = size / 2;
+    int w = TextWidth(label, HINT_SCALE) + Round(size * 0.8f);
+
+    if (w < size)
+    {
+        w = size;
+    }
+    if (draw)
+    {
+        Capsule(x + r, cy, x + w - r, cy, r, COLOR_BADGE);
+        text_white = 1;
+        DrawTextCentred(x + w / 2, cy + HINT_TEXT_DY, label, HINT_SCALE,
+                        256);
+        text_white = 0;
+    }
+    return w;
+}
+
+// A hint line like Remapper's: "{X}" is the Cross glyph, any other {NAME}
+// a rounded label, a run of two or more spaces the gap between hint groups,
+// the rest text in the HUD font. Returns its width.
+static int HintsLayout(const char *s, int x, int cy, int num, int draw)
+{
+    int x0 = x;
+    char buf[64];
+
+    while (*s)
+    {
+        if (*s == '{')
+        {
+            const char *end = strchr(s, '}');
+            int n;
+
+            if (end == NULL)
+            {
+                break;
+            }
+            n = end - s - 1;
+            if (n >= (int) sizeof(buf))
+            {
+                n = sizeof(buf) - 1;
+            }
+            memcpy(buf, s + 1, n);
+            buf[n] = '\0';
+            s = end + 1;
+
+            if (strcmp(buf, "X") == 0)
+            {
+                x += draw ? DrawCrossIcon(x, cy, ICON_PX) : ICON_PX;
+            }
+            else
+            {
+                x += DrawPill(buf, x, cy, ICON_PX, draw);
+            }
+            x += HINT_ICON_GAP;
+        }
+        else if (s[0] == ' ' && s[1] == ' ')
+        {
+            while (*s == ' ')
+            {
+                ++s;
+            }
+            x += HINT_GROUP_GAP;
+        }
+        else
+        {
+            int n = strcspn(s, "{");
+            const char *gap = strstr(s, "  ");
+
+            if (gap != NULL && gap - s < n)
+            {
+                n = gap - s;
+            }
+
+            if (n >= (int) sizeof(buf))
+            {
+                n = sizeof(buf) - 1;
+            }
+            memcpy(buf, s, n);
+            buf[n] = '\0';
+            s += n;
+
+            if (draw)
+            {
+                DrawText(x, cy + HINT_TEXT_DY, buf, HINT_SCALE, num);
+            }
+            x += TextWidth(buf, HINT_SCALE);
+        }
+    }
+
+    return x - x0;
+}
+
+static void DrawHints(int cx, int cy, const char *s, int num)
+{
+    HintsLayout(s, cx - HintsLayout(s, 0, cy, num, 0) / 2, cy, num, 1);
+}
+
+// The canvas to the display (uncached VRAM: no cache to write back).
+static void Show(void)
+{
+    pixel32 *vram = (pixel32 *) ((unsigned int) sceGeEdramGetAddr()
+                                 | 0x40000000);
+
+    sceDisplayWaitVblankStart();
+    memcpy(vram, canvas, BUF_W * SCREEN_H * sizeof(pixel32));
 }
 
 static void DrawScreen(int selected, int any)
 {
     int i;
 
-    pspDebugScreenClear();
-
-    pspDebugScreenSetXY(4, 3);
-    pspDebugScreenSetTextColor(COLOR_TITLE);
-    pspDebugScreenPrintf("CHOCOLATE DOOM FOR PSP");
-    pspDebugScreenSetXY(4, 5);
-    pspDebugScreenSetTextColor(COLOR_TEXT);
-    pspDebugScreenPrintf("Choose a game:");
-
-    for (i = 0; i < NUM_GAMES; ++i)
+    // Backdrop: the selected game's picture, darkened.
+    if (selected >= 0 && art[selected].backdrop.pix != NULL)
     {
-        DrawEntry(i, i == selected);
-    }
-
-    pspDebugScreenSetTextColor(COLOR_HINT);
-    pspDebugScreenSetXY(4, LIST_ROW + NUM_GAMES * 2 + 2);
-    if (any)
-    {
-        pspDebugScreenPrintf("Up/Down: choose    Cross: start    "
-                             "HOME: quit");
+        for (i = 0; i < SCREEN_H; ++i)
+        {
+            memcpy(canvas + i * BUF_W, art[selected].backdrop.pix + i * SCREEN_W,
+                   SCREEN_W * sizeof(pixel32));
+        }
     }
     else
     {
-        pspDebugScreenPrintf("No game found. Copy doom.wad, doom2.wad, "
-                             "tnt.wad or");
-        pspDebugScreenSetXY(4, LIST_ROW + NUM_GAMES * 2 + 3);
-        pspDebugScreenPrintf("plutonia.wad to ms0:/PSP/GAME/DOOM/. "
-                             "HOME: quit");
+        FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
     }
 
-    pspDebugScreenSetXY(4, 30);
-    pspDebugScreenPrintf("Music: music/<game>/    Saves: saves/<game>/");
+    DrawTextCentred(SCREEN_W / 2, 24, "CHOOSE YOUR GAME", 2, 256);
+
+    for (i = 0; i < NUM_GAMES; ++i)
+    {
+        int x = TILE_X0 + i * (TILE_W + TILE_GAP);
+        int y = TILE_Y - (i == selected ? TILE_RAISE : 0);
+
+        if (i == selected)
+        {
+            FillRect(x - BORDER, y - BORDER, TILE_W + 2 * BORDER,
+                     TILE_H + 2 * BORDER, COLOR_BORDER);
+        }
+
+        if (games[i].present && art[i].tile.pix != NULL)
+        {
+            Blit(&art[i].tile, x, y, i == selected ? 256 : 150);
+        }
+        else
+        {
+            FillRect(x, y, TILE_W, TILE_H, COLOR_MISSING);
+            if (!games[i].present)
+            {
+                DrawTextCentred(x + TILE_W / 2, y + TILE_H / 2 - 4,
+                                "NOT FOUND", 1, 140);
+            }
+            else
+            {
+                DrawTextCentred(x + TILE_W / 2, y + TILE_H / 2 - 4,
+                                games[i].label, 1, 256);
+            }
+        }
+
+        DrawTextCentred(x + TILE_W / 2, TILE_Y + TILE_H + 10,
+                        games[i].label, 1,
+                        !games[i].present ? 90
+                        : i == selected ? 256 : 170);
+    }
+
+    if (selected >= 0)
+    {
+        const char *t = games[selected].title;
+        int scale = TextWidth(t, 2) <= SCREEN_W - 20 ? 2 : 1;
+
+        DrawTextCentred(SCREEN_W / 2, 196, t, scale, 256);
+        DrawHints(SCREEN_W / 2, HINT_CY, "{X}START  {HOME}QUIT", 170);
+    }
+
+    if (!any)
+    {
+        DrawTextCentred(SCREEN_W / 2, 196,
+                        "NO GAME FOUND. COPY DOOM.WAD, DOOM2.WAD,", 1, 256);
+        DrawTextCentred(SCREEN_W / 2, 210,
+                        "TNT.WAD OR PLUTONIA.WAD TO PSP/GAME/DOOM/", 1, 256);
+        DrawHints(SCREEN_W / 2, HINT_CY, "{HOME}QUIT", 170);
+    }
+
+    Show();
+}
+
+//
+// Loading the pictures.
+//
+
+// The HUD font from the first WAD that has one.
+static void LoadFont(wad_t *wad, const pixel32 *pal)
+{
+    int i, size;
+
+    for (i = 0; i < FONT_COUNT; ++i)
+    {
+        char name[9];
+        unsigned char *p;
+
+        snprintf(name, sizeof(name), "STCFN%.3d", FONT_FIRST + i);
+        p = WadRead(wad, name, &size);
+        if (p != NULL)
+        {
+            DecodePatch(p, size, pal, &font[i], 0);
+            free(p);
+        }
+    }
+
+    have_font = font['A' - FONT_FIRST].pix != NULL;
+}
+
+//
+// Doom's menu sounds (DSPSTOP when the cursor moves, DSPISTOL when choosing,
+// as in m_menu.c), from the first WAD found, on a hardware channel of their
+// own fed by a small thread. One sound at a time; a new one replaces it.
+//
+
+#define SND_RATE    44100
+#define SND_BLOCK   512         // samples per output block
+
+typedef struct
+{
+    short *pcm;                 // mono, SND_RATE
+    int len;
+} sound_t;
+
+static sound_t snd_move, snd_select;
+
+static int ReadVolume(const char *name);
+static int have_sounds;
+
+static SceUID snd_thread = -1;
+static int snd_ch = -1;
+static int snd_vol;             // hardware volume, 0-0x8000
+static volatile const sound_t *snd_next;
+static volatile unsigned int snd_serial, snd_seen;
+static volatile int snd_busy, snd_quit;
+
+// A DMX sound lump (format 3: rate, length, 16 padding bytes each side of
+// the 8-bit samples) to SND_RATE, linearly interpolated.
+static void DecodeSound(const unsigned char *data, int size, sound_t *snd)
+{
+    int rate, n, i;
+    const unsigned char *src;
+
+    if (size < 8 || ReadLE16(data) != 3)
+    {
+        return;
+    }
+    rate = data[2] | (data[3] << 8);
+    n = ReadLE32(data + 4);
+    if (n > size - 8)
+    {
+        n = size - 8;
+    }
+    src = data + 8;
+    if (n > 32)
+    {
+        src += 16;
+        n -= 32;
+    }
+    if (rate <= 0 || n <= 1)
+    {
+        return;
+    }
+
+    snd->len = (int) ((long long) n * SND_RATE / rate);
+    snd->pcm = malloc(snd->len * sizeof(short));
+    if (snd->pcm == NULL)
+    {
+        snd->len = 0;
+        return;
+    }
+
+    for (i = 0; i < snd->len; ++i)
+    {
+        // 16.16 position in the source.
+        unsigned int pos = (unsigned int) ((long long) i * rate * 65536
+                                           / SND_RATE);
+        int j = pos >> 16, f = pos & 0xFFFF;
+        int a = src[j] - 128;
+        int b = (j + 1 < n ? src[j + 1] : src[j]) - 128;
+
+        snd->pcm[i] = (short) ((a * 256) + (((b - a) * 256 * f) >> 16));
+    }
+}
+
+static void LoadSounds(wad_t *wad)
+{
+    unsigned char *p;
+    int size;
+
+    p = WadRead(wad, "DSPSTOP", &size);
+    if (p != NULL)
+    {
+        DecodeSound(p, size, &snd_move);
+        free(p);
+    }
+    p = WadRead(wad, "DSPISTOL", &size);
+    if (p != NULL)
+    {
+        DecodeSound(p, size, &snd_select);
+        free(p);
+    }
+    have_sounds = 1;
+}
+
+static int SoundThread(SceSize args, void *argp)
+{
+    static short buf[2][SND_BLOCK * 2] __attribute__((aligned(64)));
+    const sound_t *snd = NULL;
+    int pos = 0, which = 0, i;
+
+    while (!snd_quit)
+    {
+        if (snd_serial != snd_seen)
+        {
+            snd = (const sound_t *) snd_next;
+            pos = 0;
+            snd_seen = snd_serial;
+        }
+
+        if (snd == NULL || pos >= snd->len)
+        {
+            snd = NULL;
+            snd_busy = 0;
+            sceKernelDelayThread(5 * 1000);
+            continue;
+        }
+
+        snd_busy = 1;
+        for (i = 0; i < SND_BLOCK; ++i)
+        {
+            short v = pos < snd->len ? snd->pcm[pos++] : 0;
+
+            buf[which][2 * i] = v;
+            buf[which][2 * i + 1] = v;
+        }
+        sceAudioOutputBlocking(snd_ch, snd_vol, buf[which]);
+        which ^= 1;
+    }
+
+    return 0;
+}
+
+static void StartSounds(void)
+{
+    // Doom: sfx_volume 0-15 -> 0-120 of 127.
+    snd_vol = ReadVolume("sfx_volume") * 8 * PSP_AUDIO_VOLUME_MAX / 127;
+
+    snd_ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, SND_BLOCK,
+                               PSP_AUDIO_FORMAT_STEREO);
+    if (snd_ch < 0)
+    {
+        printf("Launcher: no audio channel for sounds (0x%08x)\n", snd_ch);
+        return;
+    }
+
+    snd_quit = 0;
+    snd_thread = sceKernelCreateThread("LauncherSfx", SoundThread, 0x11,
+                                       0x2000, PSP_THREAD_ATTR_USER, NULL);
+    if (snd_thread < 0 || sceKernelStartThread(snd_thread, 0, NULL) < 0)
+    {
+        printf("Launcher: can't start the sound thread\n");
+        sceAudioChRelease(snd_ch);
+        snd_ch = -1;
+    }
+}
+
+static void PlaySound(const sound_t *snd)
+{
+    if (snd_ch >= 0 && snd->pcm != NULL)
+    {
+        snd_next = snd;
+        ++snd_serial;
+    }
+}
+
+// Waits for the current sound (up to 1 s), then stops the thread and
+// releases the channel.
+static void StopSounds(void)
+{
+    SceUInt timeout = 500 * 1000;
+    int i;
+
+    if (snd_ch < 0)
+    {
+        return;
+    }
+
+    for (i = 0; i < 100 && (snd_seen != snd_serial || snd_busy); ++i)
+    {
+        sceKernelDelayThread(10 * 1000);
+    }
+
+    snd_quit = 1;
+    sceKernelWaitThreadEnd(snd_thread, &timeout);
+    sceKernelDeleteThread(snd_thread);
+    snd_thread = -1;
+
+    // Releasing fails while the last block is still queued.
+    for (i = 0; i < 50 && sceAudioChRelease(snd_ch) < 0; ++i)
+    {
+        sceKernelDelayThread(10 * 1000);
+    }
+    snd_ch = -1;
+}
+
+// The music pack file for the game's picker track, as the engine would pick
+// it: the built-in name for the lump's contents (Plutonia reuses tracks
+// from Doom, which have Doom's names), else the lump's own name.
+static void FindMusic(int i, wad_t *wad)
+{
+    char names[2][16], path[64], cwd[128];
+    const char *known = NULL;
+    unsigned char *lump;
+    int size, n;
+
+    lump = WadRead(wad, games[i].music, &size);
+    if (lump != NULL)
+    {
+        known = I_MP_KnownMusicFile(lump, size);
+        free(lump);
+    }
+
+    names[0][0] = '\0';
+    if (known != NULL)
+    {
+        snprintf(names[0], sizeof(names[0]), "%.*s", (int) strcspn(known, "."),
+                 known);
+    }
+    snprintf(names[1], sizeof(names[1]), "%s", games[i].music);
+
+    for (n = 0; n < 2; ++n)
+    {
+        char *c;
+
+        for (c = names[n]; *c; ++c)
+        {
+            *c = tolower((unsigned char) *c);
+        }
+        if (names[n][0] == '\0')
+        {
+            continue;
+        }
+
+        snprintf(path, sizeof(path), "music/%s/%s.mp3", games[i].name,
+                 names[n]);
+        if (FileExists(path) && getcwd(cwd, sizeof(cwd)) != NULL)
+        {
+            // Absolute: the music thread opens it with sceIoOpen.
+            snprintf(games[i].music_path, sizeof(games[i].music_path),
+                     "%s/%s", cwd, path);
+            printf("Launcher: %s: music %s\n", games[i].iwad, path);
+            return;
+        }
+    }
+
+    printf("Launcher: %s: no music/%s/%s.mp3\n", games[i].iwad,
+           games[i].name, names[0][0] ? names[0] : names[1]);
+}
+
+// music_volume or sfx_volume (0-15) from the config, as the game will play
+// it.
+static int ReadVolume(const char *name)
+{
+    char line[128], key[32];
+    int vol = 8;    // Doom's default for both
+    FILE *f = fopen("default.cfg", "r");
+
+    if (f == NULL)
+    {
+        return vol;
+    }
+    while (fgets(line, sizeof(line), f) != NULL)
+    {
+        int v;
+
+        if (sscanf(line, "%31s %d", key, &v) == 2 && strcmp(key, name) == 0
+         && v >= 0 && v <= 15)
+        {
+            vol = v;
+        }
+    }
+    fclose(f);
+    return vol;
+}
+
+static void PlayMusic(int selected, int vol)
+{
+    PSPMp3_PreviewPlay(selected >= 0 && games[selected].music_path[0]
+                       ? games[selected].music_path : NULL, vol * 8);
+}
+
+static void LoadArt(int i)
+{
+    image_t src;
+    char path[64];
+    wad_t wad;
+    int have_src = 0;
+
+    memset(&src, 0, sizeof(src));
+
+    // The player's own picture first.
+    snprintf(path, sizeof(path), "launcher/%s.png", games[i].name);
+    if (LoadPng(path, &src))
+    {
+        have_src = 1;
+        printf("Launcher: %s: picture %s (%dx%d)\n", games[i].iwad, path,
+               src.w, src.h);
+    }
+
+    if (games[i].present && WadOpen(&wad, games[i].iwad))
+    {
+        pixel32 pal[256];
+        int size;
+
+        if (ReadPalette(&wad, pal))
+        {
+            if (!have_src)
+            {
+                unsigned char *p = WadRead(&wad, "TITLEPIC", &size);
+
+                // 320x200 shown at 4:3.
+                if (p != NULL && DecodePatch(p, size, pal, &src, 4.0f / 3))
+                {
+                    have_src = 1;
+                }
+                free(p);
+            }
+            if (!have_font)
+            {
+                LoadFont(&wad, pal);
+            }
+        }
+        if (!have_sounds)
+        {
+            LoadSounds(&wad);
+        }
+        FindMusic(i, &wad);
+        WadClose(&wad);
+    }
+
+    if (!have_src)
+    {
+        return;
+    }
+
+    art[i].tile.w = TILE_W;
+    art[i].tile.h = TILE_H;
+    art[i].tile.pix = malloc(TILE_W * TILE_H * sizeof(pixel32));
+    if (art[i].tile.pix != NULL)
+    {
+        ResampleCover(&src, art[i].tile.pix, TILE_W, TILE_H, TILE_W);
+    }
+
+    art[i].backdrop.w = SCREEN_W;
+    art[i].backdrop.h = SCREEN_H;
+    art[i].backdrop.pix = malloc(SCREEN_W * SCREEN_H * sizeof(pixel32));
+    if (art[i].backdrop.pix != NULL)
+    {
+        int n;
+
+        ResampleCover(&src, art[i].backdrop.pix, SCREEN_W, SCREEN_H,
+                      SCREEN_W);
+        for (n = 0; n < SCREEN_W * SCREEN_H; ++n)
+        {
+            art[i].backdrop.pix[n] = Scale(art[i].backdrop.pix[n], 80);
+        }
+    }
+
+    free(src.pix);
+}
+
+static void FreeArt(void)
+{
+    int i;
+
+    for (i = 0; i < NUM_GAMES; ++i)
+    {
+        free(art[i].tile.pix);
+        free(art[i].backdrop.pix);
+        art[i].tile.pix = art[i].backdrop.pix = NULL;
+    }
+    for (i = 0; i < FONT_COUNT; ++i)
+    {
+        free(font[i].pix);
+        font[i].pix = NULL;
+    }
+    free(canvas);
+    canvas = NULL;
+
+    free(snd_move.pcm);
+    free(snd_select.pcm);
+    memset(&snd_move, 0, sizeof(snd_move));
+    memset(&snd_select, 0, sizeof(snd_select));
 }
 
 // The next present game from i in direction dir, or i if there is none.
@@ -183,7 +1371,7 @@ const char *PSP_ChooseGame(void)
 {
     SceCtrlData pad;
     unsigned int prev;
-    int selected = -1, any = 0, i;
+    int selected = -1, any = 0, stick_armed = 1, i, music_vol;
 
     for (i = 0; i < NUM_GAMES; ++i)
     {
@@ -196,15 +1384,33 @@ const char *PSP_ChooseGame(void)
     // The per-game folders, so it's clear where files go.
     MakeDir("music");
     MakeDir("saves");
+    MakeDir("launcher");
     for (i = 0; i < NUM_GAMES; ++i)
     {
         char dir[64];
-        char *dot;
 
-        snprintf(dir, sizeof(dir), "music/%s", games[i].iwad);
-        dot = strrchr(dir, '.');
-        *dot = '\0';
+        snprintf(dir, sizeof(dir), "music/%s", games[i].name);
         MakeDir(dir);
+    }
+
+    canvas = memalign(64, BUF_W * SCREEN_H * sizeof(pixel32));
+    if (canvas == NULL)
+    {
+        return NULL;
+    }
+    memset(canvas, 0, BUF_W * SCREEN_H * sizeof(pixel32));
+
+    // The display, on the first VRAM buffer (the engine's video init sets
+    // up its own later).
+    sceDisplaySetMode(0, SCREEN_W, SCREEN_H);
+    sceDisplaySetFrameBuf(sceGeEdramGetAddr(), BUF_W,
+                          PSP_DISPLAY_PIXEL_FORMAT_8888,
+                          PSP_DISPLAY_SETBUF_NEXTFRAME);
+    Show();
+
+    for (i = 0; i < NUM_GAMES; ++i)
+    {
+        LoadArt(i);
     }
 
     i = ReadLastGame();
@@ -217,9 +1423,12 @@ const char *PSP_ChooseGame(void)
         selected = Step(-1, 1);
     }
 
-    pspDebugScreenInit();
-    pspDebugScreenSetBackColor(0xFF000000);
     DrawScreen(selected, any);
+
+    // The highlighted game's track (games[].music).
+    music_vol = ReadVolume("music_volume");
+    PlayMusic(selected, music_vol);
+    StartSounds();
 
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
@@ -232,6 +1441,7 @@ const char *PSP_ChooseGame(void)
     {
         unsigned int pressed;
         int moved = selected;
+        int stick, stick_dir = 0;
 
         sceDisplayWaitVblankStart();
         sceCtrlReadBufferPositive(&pad, 1);
@@ -243,24 +1453,42 @@ const char *PSP_ChooseGame(void)
             continue;       // only HOME (exit callback) leaves
         }
 
-        if (pressed & PSP_CTRL_UP)
+        // The stick moves one tile per push: it has to come back near the
+        // centre before it moves again.
+        stick = pad.Lx - 128;
+        if (stick > -40 && stick < 40)
+        {
+            stick_armed = 1;
+        }
+        else if (stick_armed && (stick <= -80 || stick >= 80))
+        {
+            stick_dir = stick < 0 ? -1 : 1;
+            stick_armed = 0;
+        }
+
+        if ((pressed & (PSP_CTRL_LEFT | PSP_CTRL_UP | PSP_CTRL_LTRIGGER))
+         || stick_dir < 0)
         {
             moved = Step(selected, -1);
         }
-        else if (pressed & PSP_CTRL_DOWN)
+        else if ((pressed & (PSP_CTRL_RIGHT | PSP_CTRL_DOWN
+                             | PSP_CTRL_RTRIGGER))
+              || stick_dir > 0)
         {
             moved = Step(selected, 1);
         }
         else if (pressed & (PSP_CTRL_CROSS | PSP_CTRL_START))
         {
+            PlaySound(&snd_select);
             break;
         }
 
         if (moved != selected)
         {
-            DrawEntry(selected, 0);
-            DrawEntry(moved, 1);
+            PlaySound(&snd_move);
             selected = moved;
+            DrawScreen(selected, any);
+            PlayMusic(selected, music_vol);
         }
     }
 
@@ -268,11 +1496,14 @@ const char *PSP_ChooseGame(void)
     printf("Launcher: starting %s (%s)\n", games[selected].title,
            games[selected].iwad);
 
-    // Leave a black screen until the engine's video takes over.
-    pspDebugScreenClear();
-    pspDebugScreenSetXY(4, 15);
-    pspDebugScreenSetTextColor(COLOR_HINT);
-    pspDebugScreenPrintf("Loading %s...", games[selected].title);
+    // Until the engine's video takes over.
+    FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
+    DrawTextCentred(SCREEN_W / 2, SCREEN_H / 2 - 4, "LOADING...", 2, 256);
+    Show();
+
+    StopSounds();           // lets the selection sound finish
+    PSPMp3_PreviewEnd();
+    FreeArt();
 
     return games[selected].iwad;
 }
