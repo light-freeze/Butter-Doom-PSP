@@ -1457,21 +1457,25 @@ static void FindMusic(int i, wad_t *wad)
     }
     snprintf(names[1], sizeof(names[1]), "%s", games[i].music);
 
-    for (n = 0; n < 2; ++n)
+    // The game's folder by checksum name, then by lump name, then (as the
+    // engine does, i_musicpack.c) music/doom/ and music/doom2/ by checksum
+    // name: Plutonia's tracks are all Doom/Doom II ones.
+    for (n = 0; n < 4; ++n)
     {
+        const char *folder = n < 2 ? games[i].name : n == 2 ? "doom" : "doom2";
+        const char *file = names[n < 2 ? n : 0];
         char *c;
 
-        for (c = names[n]; *c; ++c)
+        for (c = names[n < 2 ? n : 0]; *c; ++c)
         {
             *c = tolower((unsigned char) *c);
         }
-        if (names[n][0] == '\0')
+        if (file[0] == '\0' || (n >= 2 && !strcmp(folder, games[i].name)))
         {
             continue;
         }
 
-        snprintf(path, sizeof(path), "music/%s/%s.mp3", games[i].name,
-                 names[n]);
+        snprintf(path, sizeof(path), "music/%s/%s.mp3", folder, file);
         if (FileExists(path) && getcwd(cwd, sizeof(cwd)) != NULL)
         {
             // Absolute: the music thread opens it with sceIoOpen.

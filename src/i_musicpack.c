@@ -129,8 +129,12 @@ static subst_music_t *subst_music = NULL;
 static unsigned int subst_music_len = 0;
 
 #ifdef __PSP__
-// The game's music folder and the base game's (PWAD from the list), or NULL.
-static char *psp_music_folder[2];
+// Music folders in search order: the game's, a list PWAD's base game's,
+// then music/doom/ and music/doom2/ for songs whose checksum is one of
+// theirs (Plutonia's are all Doom/Doom II tracks). NULL-terminated.
+#define PSP_MUSIC_FOLDERS 4
+static char *psp_music_folder[PSP_MUSIC_FOLDERS + 1];
+static boolean psp_music_by_name[PSP_MUSIC_FOLDERS];  // lump names here too
 #endif
 
 static boolean music_initialized = false;
@@ -800,7 +804,7 @@ static char *GetFullPath(const char *musicdir, const char *path)
 
 // Up to two folders: the game's (music/<game>/) and, for a PWAD from the
 // picker's list, its base game's.
-#define PSP_MUSIC_DIRS 2
+#define PSP_MUSIC_DIRS 4
 
 typedef struct
 {
@@ -1153,19 +1157,43 @@ static void LoadSubstituteConfigs(void)
                            known_filenames[i].filename);
     }
 #ifdef __PSP__
-    // The game's folder first, then the base game's (after it in the list).
+    // The game's folder first, then the fallbacks (after it in the list).
     psp_music_folder[0] = M_StringDuplicate(musicdir);
-    if (strcmp(music_pack_path, "") != 0 && PSP_BaseGameName() != NULL)
+    psp_music_by_name[0] = true;
+    if (strcmp(music_pack_path, "") != 0)
     {
-        psp_music_folder[1] = M_StringJoin(music_pack_path, DIR_SEPARATOR_S,
-                                           PSP_BaseGameName(),
-                                           DIR_SEPARATOR_S, NULL);
-        printf("Music pack fallback folder: %s\n", psp_music_folder[1]);
-        for (i = 0; i < arrlen(known_filenames); ++i)
+        const char *more[3];
+        int n = 1, j, k;
+
+        more[0] = PSP_BaseGameName();
+        more[1] = "doom";
+        more[2] = "doom2";
+        for (j = 0; j < 3; ++j)
         {
-            AddSubstituteMusic(psp_music_folder[1],
-                               known_filenames[i].hash_prefix,
-                               known_filenames[i].filename);
+            char *dir;
+
+            if (more[j] == NULL)
+            {
+                continue;
+            }
+            dir = M_StringJoin(music_pack_path, DIR_SEPARATOR_S, more[j],
+                               DIR_SEPARATOR_S, NULL);
+            for (k = 0; k < n && strcasecmp(psp_music_folder[k], dir); ++k);
+            if (k < n)
+            {
+                free(dir);      // already searched
+                continue;
+            }
+            psp_music_folder[n] = dir;
+            // The base game's lump names; doom/doom2 only by checksum.
+            psp_music_by_name[n] = j == 0;
+            ++n;
+            printf("Music pack fallback folder: %s\n", dir);
+            for (i = 0; i < arrlen(known_filenames); ++i)
+            {
+                AddSubstituteMusic(dir, known_filenames[i].hash_prefix,
+                                   known_filenames[i].filename);
+            }
         }
     }
 #endif
@@ -1206,7 +1234,9 @@ static char *PSPLumpNameFile(const char *folder, const lumpinfo_t *lump)
 // names, or a .cfg), else one named after its lump (d_runnin.mp3; TNT's
 // songs, like any PWAD's, have no built-in names). In the base game's
 // folder the lump name is only used for the IWAD's own lumps, so a song a
-// PWAD replaced doesn't play the original's file.
+// PWAD replaced doesn't play the original's file; music/doom/ and
+// music/doom2/ are only searched by checksum (a Plutonia lump plays the
+// Doom or Doom II track with the same contents, not the one with its name).
 static const char *PSPSubstituteMusicFile(void *data, size_t data_len)
 {
     static char *by_name;
@@ -1233,7 +1263,7 @@ static const char *PSPSubstituteMusicFile(void *data, size_t data_len)
         lump = lumpinfo[psp_music_lump];
     }
 
-    for (f = 0; f < 2 && psp_music_folder[f] != NULL; ++f)
+    for (f = 0; f < PSP_MUSIC_FOLDERS && psp_music_folder[f] != NULL; ++f)
     {
         for (i = 0; i < subst_music_len; ++i)
         {
@@ -1246,7 +1276,8 @@ static const char *PSPSubstituteMusicFile(void *data, size_t data_len)
             }
         }
 
-        if (lump != NULL && (f == 0 || W_IsIWADLump(lump)))
+        if (lump != NULL && psp_music_by_name[f]
+         && (f == 0 || W_IsIWADLump(lump)))
         {
             free(by_name);
             by_name = PSPLumpNameFile(psp_music_folder[f], lump);
