@@ -64,17 +64,25 @@ int main(int argc, char **argv)
     }
 
 #ifdef __PSP__
-    // The game picker: its choice becomes "-iwad <file>".
+    // The game picker: its choice becomes "-iwad <file>", plus
+    // "-file <pwad>" for a PWAD from its custom WAD list.
     if (!M_ParmExists("-iwad"))
     {
         const char *iwad = PSP_ChooseGame();
 
         if (iwad != NULL)
         {
-            myargv = realloc(myargv, (myargc + 2) * sizeof(char *));
+            const char *pwad = PSP_ChosenPwad();
+
+            myargv = realloc(myargv, (myargc + 4) * sizeof(char *));
             assert(myargv != NULL);
             myargv[myargc++] = M_StringDuplicate("-iwad");
             myargv[myargc++] = M_StringDuplicate(iwad);
+            if (pwad != NULL)
+            {
+                myargv[myargc++] = M_StringDuplicate("-file");
+                myargv[myargc++] = M_StringDuplicate(pwad);
+            }
         }
     }
 #endif

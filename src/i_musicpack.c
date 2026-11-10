@@ -128,6 +128,11 @@ typedef struct
 static subst_music_t *subst_music = NULL;
 static unsigned int subst_music_len = 0;
 
+#ifdef __PSP__
+// The game's music folder and the base game's (PWAD from the list), or NULL.
+static char *psp_music_folder[2];
+#endif
+
 static boolean music_initialized = false;
 
 // If this is true, this module initialized SDL sound and has the 
@@ -660,8 +665,15 @@ static void ReadLoopPoints(const char *filename, file_metadata_t *metadata)
 // (or NULL to just use normal MIDI playback).
 
 
+#ifdef __PSP__
+static const char *PSPSubstituteMusicFile(void *data, size_t data_len);
+#endif
+
 static const char *GetSubstituteMusicFile(void *data, size_t data_len)
 {
+#ifdef __PSP__
+    return PSPSubstituteMusicFile(data, data_len);
+#else
     sha1_context_t context;
     sha1_digest_t hash;
     const char *filename;
@@ -710,6 +722,7 @@ static const char *GetSubstituteMusicFile(void *data, size_t data_len)
     }
 
     return filename;
+#endif
 }
 
 #ifdef __PSP__
@@ -785,37 +798,60 @@ static char *GetFullPath(const char *musicdir, const char *path)
 // Checking ~180 known names x 3 extensions on the memory stick one by one took
 // 7.6 s at startup. List the music directory once and look names up there.
 
-static char **music_dir_names;
-static int music_dir_count;
-static boolean music_dir_listed;
+// Up to two folders: the game's (music/<game>/) and, for a PWAD from the
+// picker's list, its base game's.
+#define PSP_MUSIC_DIRS 2
+
+typedef struct
+{
+    char *path;
+    char **names;
+    int count;
+} psp_music_dir_t;
+
+static psp_music_dir_t music_dirs[PSP_MUSIC_DIRS];
+static int music_dir_num;
 
 static boolean MusicDirHas(const char *musicdir, const char *name)
 {
+    psp_music_dir_t *d = NULL;
     int i;
 
-    if (!music_dir_listed)
+    for (i = 0; i < music_dir_num; ++i)
+    {
+        if (!strcmp(music_dirs[i].path, musicdir))
+        {
+            d = &music_dirs[i];
+        }
+    }
+
+    if (d == NULL)
     {
         DIR *dir;
         struct dirent *de;
 
-        music_dir_listed = true;
+        if (music_dir_num >= PSP_MUSIC_DIRS)
+        {
+            return false;
+        }
+        d = &music_dirs[music_dir_num++];
+        d->path = M_StringDuplicate(musicdir);
         dir = opendir(strlen(musicdir) > 0 ? musicdir : ".");
         if (dir != NULL)
         {
             while ((de = readdir(dir)) != NULL)
             {
-                music_dir_names = I_Realloc(music_dir_names,
-                    (music_dir_count + 1) * sizeof(*music_dir_names));
-                music_dir_names[music_dir_count++] =
-                    M_StringDuplicate(de->d_name);
+                d->names = I_Realloc(d->names,
+                                     (d->count + 1) * sizeof(*d->names));
+                d->names[d->count++] = M_StringDuplicate(de->d_name);
             }
             closedir(dir);
         }
     }
 
-    for (i = 0; i < music_dir_count; ++i)
+    for (i = 0; i < d->count; ++i)
     {
-        if (!strcasecmp(music_dir_names[i], name))
+        if (!strcasecmp(d->names[i], name))
         {
             return true;
         }
@@ -1116,6 +1152,23 @@ static void LoadSubstituteConfigs(void)
         AddSubstituteMusic(musicdir, known_filenames[i].hash_prefix,
                            known_filenames[i].filename);
     }
+#ifdef __PSP__
+    // The game's folder first, then the base game's (after it in the list).
+    psp_music_folder[0] = M_StringDuplicate(musicdir);
+    if (strcmp(music_pack_path, "") != 0 && PSP_BaseGameName() != NULL)
+    {
+        psp_music_folder[1] = M_StringJoin(music_pack_path, DIR_SEPARATOR_S,
+                                           PSP_BaseGameName(),
+                                           DIR_SEPARATOR_S, NULL);
+        printf("Music pack fallback folder: %s\n", psp_music_folder[1]);
+        for (i = 0; i < arrlen(known_filenames); ++i)
+        {
+            AddSubstituteMusic(psp_music_folder[1],
+                               known_filenames[i].hash_prefix,
+                               known_filenames[i].filename);
+        }
+    }
+#endif
 
     if (subst_music_len > old_music_len)
     {
@@ -1125,6 +1178,88 @@ static void LoadSubstituteConfigs(void)
 
     free(musicdir);
 }
+
+#ifdef __PSP__
+// The song's lump (s_sound.c sets it before I_RegisterSong).
+static int psp_music_lump = -1;
+
+void I_PSPSetMusicLump(int lumpnum)
+{
+    psp_music_lump = lumpnum;
+}
+
+// <lump name>.{mp3,ogg,flac} in folder, or NULL.
+static char *PSPLumpNameFile(const char *folder, const lumpinfo_t *lump)
+{
+    char name[16];
+    char *p;
+
+    M_snprintf(name, sizeof(name), "%.8s.{ext}", lump->name);
+    for (p = name; *p != '\0'; ++p)
+    {
+        *p = tolower((unsigned char) *p);
+    }
+    return ExpandFileExtension(folder, name);
+}
+
+// Per folder, game's first: a file for the song's checksum (the built-in
+// names, or a .cfg), else one named after its lump (d_runnin.mp3; TNT's
+// songs, like any PWAD's, have no built-in names). In the base game's
+// folder the lump name is only used for the IWAD's own lumps, so a song a
+// PWAD replaced doesn't play the original's file.
+static const char *PSPSubstituteMusicFile(void *data, size_t data_len)
+{
+    static char *by_name;
+    sha1_context_t context;
+    sha1_digest_t hash;
+    char hash_str[sizeof(sha1_digest_t) * 2 + 1];
+    const lumpinfo_t *lump = NULL;
+    unsigned int i;
+    int f;
+
+    SHA1_Init(&context);
+    SHA1_Update(&context, data, data_len);
+    SHA1_Final(hash, &context);
+    for (i = 0; i < sizeof(sha1_digest_t); ++i)
+    {
+        M_snprintf(hash_str + i * 2, sizeof(hash_str) - i * 2,
+                   "%02x", hash[i]);
+    }
+
+    // Kept for the SDL module, which looks again if the MP3 one can't play
+    // the file (.ogg/.flac).
+    if (psp_music_lump >= 0 && (unsigned int) psp_music_lump < numlumps)
+    {
+        lump = lumpinfo[psp_music_lump];
+    }
+
+    for (f = 0; f < 2 && psp_music_folder[f] != NULL; ++f)
+    {
+        for (i = 0; i < subst_music_len; ++i)
+        {
+            if (M_StringStartsWith(hash_str, subst_music[i].hash_prefix)
+             && M_StringStartsWith(subst_music[i].filename,
+                                   psp_music_folder[f])
+             && M_FileExists(subst_music[i].filename))
+            {
+                return subst_music[i].filename;
+            }
+        }
+
+        if (lump != NULL && (f == 0 || W_IsIWADLump(lump)))
+        {
+            free(by_name);
+            by_name = PSPLumpNameFile(psp_music_folder[f], lump);
+            if (by_name != NULL)
+            {
+                return by_name;
+            }
+        }
+    }
+
+    return NULL;
+}
+#endif
 
 // Returns true if the given lump number is a music lump that should
 // be included in substitute configs.

@@ -1864,8 +1864,11 @@ void D_DoomMain (void)
 #ifdef __PSP__
     // saves/<game>/ and music/<game>/ (psp_launcher.c, i_musicpack.c).
     PSP_SetGameName(D_SaveGameIWADName(gamemission, gamevariant));
-#endif
+    // A custom WAD from the picker's list has its own saves/<name>/.
+    savegamedir = M_GetSaveGameDir(PSP_GameName());
+#else
     savegamedir = M_GetSaveGameDir(D_SaveGameIWADName(gamemission, gamevariant));
+#endif
 #ifdef __PSP__
     PSP_MoveOldSaves(savegamedir);
 #endif

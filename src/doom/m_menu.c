@@ -651,6 +651,12 @@ void M_DrawLoad(void)
 	M_WriteText(LoadDef.x,LoadDef.y+LINEHEIGHT*i,savegamestrings[i]);
     }
 #ifdef __PSP__
+    {
+        const char *hint = "{S} delete";
+
+        M_WriteText(SCREENWIDTH / 2 - M_StringWidth(hint) / 2,
+                    LoadDef.y + LINEHEIGHT * load_end + 4, hint);
+    }
     M_PSPDrawLoadedName();
 #endif
 }
@@ -731,7 +737,7 @@ void M_DrawSave(void)
 	
 #ifdef __PSP__
     {
-        const char *hint = "{T} rename";
+        const char *hint = "{T} rename   {S} delete";
 
         M_WriteText(SCREENWIDTH / 2 - M_StringWidth(hint) / 2,
                     LoadDef.y + LINEHEIGHT * load_end + 4, hint);
@@ -922,6 +928,65 @@ static void M_PSPRenameSave(int slot)
     {
         fclose(f);
     }
+}
+
+// Square on the save or load list: delete a used slot after a prompt
+// ({X} deletes, {O} doesn't); either way the menu returns to that list.
+static int psp_delete_slot;
+
+static void M_PSPDeleteResponse(int key)
+{
+    int slot = psp_delete_slot;
+
+    psp_message_keeps_menu = true;
+    if (key != key_menu_confirm)
+    {
+        return;
+    }
+
+    if (remove(P_SaveGameFile(slot)) != 0)
+    {
+        printf("M_PSPDeleteSave: can't delete %s\n", P_SaveGameFile(slot));
+        return;
+    }
+    M_StringCopy(savegamestrings[slot], EMPTYSTRING, SAVESTRINGSIZE);
+    LoadMenu[slot].status = 0;
+    // A deleted quick save slot has to be picked again.
+    if (quickSaveSlot == slot)
+    {
+        quickSaveSlot = -1;
+    }
+    if (psp_loaded_slot == slot)
+    {
+        psp_loaded_slot = -1;
+    }
+}
+
+static void M_PSPDeleteSave(int slot)
+{
+    if (!LoadMenu[slot].status)
+    {
+        return;
+    }
+
+    S_StartSound(NULL, sfx_pistol);
+    psp_delete_slot = slot;
+    M_snprintf(psp_save_prompt, sizeof(psp_save_prompt),
+               "are you sure you want to delete %s?", savegamestrings[slot]);
+    if (M_StringWidth(psp_save_prompt) <= SCREENWIDTH)
+    {
+        M_StringConcat(psp_save_prompt, "\nyes {X} no {O}",
+                       sizeof(psp_save_prompt));
+    }
+    else
+    {
+        M_snprintf(psp_save_prompt, sizeof(psp_save_prompt),
+                   "are you sure you want to delete\n%s?\nyes {X} no {O}",
+                   savegamestrings[slot]);
+    }
+    M_StartMessage(psp_save_prompt, M_PSPDeleteResponse, true);
+    psp_message_gap_line = strchr(strchr(psp_save_prompt, '\n') + 1,
+                                  '\n') != NULL ? 1 : 0;
 }
 #endif
 
@@ -2621,6 +2686,7 @@ boolean M_Responder (event_t* ev)
 #define MENU_JOYB_BACK    1
 #define MENU_JOYB_RENAME  3     // Triangle, on the save list
 #define MENU_JOYB_UNBIND  2     // Square, on the Controls page
+#define MENU_JOYB_DELETE  2     // Square, on the save and load lists
 #else
 #define MENU_JOYB_CONFIRM joybfire
 #define MENU_JOYB_BACK    joybuse
@@ -2631,6 +2697,13 @@ boolean M_Responder (event_t* ev)
              && !messageToPrint && !saveStringEnter)
             {
                 M_PSPRenameSave(itemOn);
+                return true;
+            }
+            if (JOY_BUTTON_PRESSED(MENU_JOYB_DELETE)
+             && (currentMenu == &SaveDef || currentMenu == &LoadDef)
+             && !messageToPrint && !saveStringEnter)
+            {
+                M_PSPDeleteSave(itemOn);
                 return true;
             }
             if (JOY_BUTTON_PRESSED(MENU_JOYB_UNBIND)

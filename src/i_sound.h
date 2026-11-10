@@ -224,6 +224,11 @@ void I_SetMusicVolume(int volume);
 void I_PauseSong(void);
 void I_ResumeSong(void);
 void *I_RegisterSong(void *data, int len);
+#ifdef __PSP__
+// The lump of the song about to be registered: music packs are also looked
+// up by its name (d_runnin.mp3), not only by the known checksums.
+void I_PSPSetMusicLump(int lumpnum);
+#endif
 void I_UnRegisterSong(void *handle);
 void I_PlaySong(void *handle, boolean looping);
 void I_StopSong(void);

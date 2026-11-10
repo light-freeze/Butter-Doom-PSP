@@ -15,9 +15,17 @@
 // starts, after PSP_Init (which has changed into the EBOOT folder).
 const char *PSP_ChooseGame(void);
 
+// The PWAD chosen from the picker's custom WAD list (Triangle), loaded with
+// -file over the IWAD PSP_ChooseGame returned; NULL if none.
+const char *PSP_ChosenPwad(void);
+
+// The base game's folder name ("doom2") when a PWAD was chosen from the
+// list, for music its own folder doesn't have; NULL otherwise.
+const char *PSP_BaseGameName(void);
+
 // Set once the IWAD is identified, from the save game IWAD name
 // ("doom2.wad"): the game's folder name ("doom2") for saves/<name>/ and
-// music/<name>/.
+// music/<name>/. A custom WAD from the list uses its own file name instead.
 void PSP_SetGameName(const char *iwadname);
 
 // "doom", "doom2", "tnt", "plutonia"... or NULL before PSP_SetGameName.

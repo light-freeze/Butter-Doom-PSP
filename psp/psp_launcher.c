@@ -27,6 +27,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <dirent.h>
 
 #include <png.h>
 
@@ -134,6 +135,13 @@ static int text_white;
 
 static char game_name[32];
 
+// A custom WAD chosen from the Triangle list: its name (file name without
+// the extension) replaces the game's for saves/<name>/ and music/<name>/;
+// a PWAD is loaded with -file over its base IWAD.
+static char custom_name[32];
+static char custom_pwad[80];
+static char custom_base[16];    // the PWAD's base game's folder name
+
 //
 // Files.
 //
@@ -155,23 +163,30 @@ static void MakeDir(const char *name)
     }
 }
 
-static int ReadLastGame(void)
+// The WAD file chosen last time (a tile's IWAD or a custom list entry).
+static void ReadLastFile(char *buf, int size)
 {
-    char buf[32] = "";
     FILE *f = fopen(LAST_GAME_FILE, "r");
-    int i;
 
+    buf[0] = '\0';
     if (f == NULL)
     {
-        return -1;
+        return;
     }
-    if (fgets(buf, sizeof(buf), f) == NULL)
+    if (fgets(buf, size, f) == NULL)
     {
         buf[0] = '\0';
     }
     fclose(f);
     buf[strcspn(buf, "\r\n")] = '\0';
+}
 
+static int ReadLastGame(void)
+{
+    char buf[80];
+    int i;
+
+    ReadLastFile(buf, sizeof(buf));
     for (i = 0; i < NUM_GAMES; ++i)
     {
         if (strcmp(buf, games[i].iwad) == 0)
@@ -182,13 +197,13 @@ static int ReadLastGame(void)
     return -1;
 }
 
-static void WriteLastGame(int i)
+static void WriteLastFile(const char *file)
 {
     FILE *f = fopen(LAST_GAME_FILE, "w");
 
     if (f != NULL)
     {
-        fprintf(f, "%s\n", games[i].iwad);
+        fprintf(f, "%s\n", file);
         fclose(f);
     }
 }
@@ -707,6 +722,7 @@ static void DrawTextCentred(int cx, int y, const char *s, int scale, int num)
 #define HINT_TEXT_DY    (-7 * HINT_SCALE / 2)
 #define COLOR_BADGE     RGB(0x3A, 0x40, 0x4C)
 #define COLOR_CROSS     RGB(0x8C, 0xB8, 0xFF)
+#define COLOR_TRIANGLE  RGB(0x55, 0xE0, 0xB0)
 #define COLOR_DPAD_LIT  RGB(0xEC, 0xEE, 0xF2)
 #define COLOR_DPAD_DIM  RGB(0x6A, 0x70, 0x7C)
 
@@ -825,17 +841,44 @@ static void RectAA(float x0, float y0, float x1, float y1, pixel32 c)
     }
 }
 
-// The D-pad with its left and right arms lit (the badge as for Cross).
-// Returns its width.
-static int DrawDpadIcon(int x, int cy, int size)
+// The Triangle button: a hollow triangle (Remapper's), its edges as
+// strokes with round ends. Returns its width.
+static int DrawTriangleIcon(int x, int cy, int size)
+{
+    int r = (size + 1) / 2;
+    float cx = x + r, R = r * 0.62f, th = 1.0f;
+    float ty = cy + R * 0.12f;      // optically centred
+    float x0 = cx, y0 = ty - R;
+    float x1 = cx - R * 0.866f, y1 = ty + R * 0.5f;
+    float x2 = cx + R * 0.866f, y2 = ty + R * 0.5f;
+
+    Capsule(cx, cy, cx, cy, r, COLOR_BADGE);
+    Capsule(x0, y0, x1, y1, th, COLOR_TRIANGLE);
+    Capsule(x1, y1, x2, y2, th, COLOR_TRIANGLE);
+    Capsule(x2, y2, x0, y0, th, COLOR_TRIANGLE);
+    return size;
+}
+
+// The D-pad with its left and right arms lit (up and down if vertical; the
+// badge as for Cross). Returns its width.
+static int DrawDpadIcon(int x, int cy, int size, int vertical)
 {
     int r = (size + 1) / 2;
     float cx = x + r, t = size * 0.28f, l = r * 0.72f;
 
     Capsule(cx, cy, cx, cy, r, COLOR_BADGE);
-    RectAA(cx - t / 2, cy - l, cx + t / 2, cy + l, COLOR_DPAD_DIM);
-    RectAA(cx - l, cy - t / 2, cx - t / 2, cy + t / 2, COLOR_DPAD_LIT);
-    RectAA(cx + t / 2, cy - t / 2, cx + l, cy + t / 2, COLOR_DPAD_LIT);
+    if (vertical)
+    {
+        RectAA(cx - l, cy - t / 2, cx + l, cy + t / 2, COLOR_DPAD_DIM);
+        RectAA(cx - t / 2, cy - l, cx + t / 2, cy - t / 2, COLOR_DPAD_LIT);
+        RectAA(cx - t / 2, cy + t / 2, cx + t / 2, cy + l, COLOR_DPAD_LIT);
+    }
+    else
+    {
+        RectAA(cx - t / 2, cy - l, cx + t / 2, cy + l, COLOR_DPAD_DIM);
+        RectAA(cx - l, cy - t / 2, cx - t / 2, cy + t / 2, COLOR_DPAD_LIT);
+        RectAA(cx + t / 2, cy - t / 2, cx + l, cy + t / 2, COLOR_DPAD_LIT);
+    }
     return size;
 }
 
@@ -1013,9 +1056,14 @@ static int HintsLayout(const char *s, int x, int cy, int num, int draw)
             {
                 x += draw ? DrawCrossIcon(x, cy, ICON_PX) : ICON_PX;
             }
-            else if (strcmp(buf, "LR") == 0)
+            else if (strcmp(buf, "T") == 0)
             {
-                x += draw ? DrawDpadIcon(x, cy, ICON_PX) : ICON_PX;
+                x += draw ? DrawTriangleIcon(x, cy, ICON_PX) : ICON_PX;
+            }
+            else if (strcmp(buf, "LR") == 0 || strcmp(buf, "UD") == 0)
+            {
+                x += draw ? DrawDpadIcon(x, cy, ICON_PX, buf[0] == 'U')
+                          : ICON_PX;
             }
             else
             {
@@ -1145,7 +1193,8 @@ static void DrawScreen(int selected, int any)
         {
             DrawTextCentred(SCREEN_W / 2, 196, t, scale, 256);
         }
-        DrawHints(SCREEN_W / 2, HINT_CY, "{LR}SELECT  {X}START", 170);
+        DrawHints(SCREEN_W / 2, HINT_CY,
+                  "{LR}SELECT  {X}START  {T}CUSTOM WADS", 170);
     }
 
     if (!any)
@@ -1154,6 +1203,7 @@ static void DrawScreen(int selected, int any)
                         "NO GAME FOUND. COPY DOOM.WAD, DOOM2.WAD,", 1, 256);
         DrawTextCentred(SCREEN_W / 2, 210,
                         "TNT.WAD OR PLUTONIA.WAD TO PSP/GAME/DOOM/", 1, 256);
+        DrawHints(SCREEN_W / 2, HINT_CY, "{T}CUSTOM WADS", 170);
     }
 
     Show();
@@ -1626,11 +1676,360 @@ static int Step(int i, int dir)
     return i;
 }
 
+//
+// Custom WADs (Triangle): every .wad in the EBOOT folder by name. An IWAD
+// runs on its own; a PWAD over doom2.wad (or TNT/Plutonia) if it has MAPxx
+// maps, over doom.wad if it has ExMy maps, else over the game highlighted
+// on the tiles.
+//
+
+#define LIST_X          56
+#define LIST_W          (SCREEN_W - 2 * LIST_X)
+#define LIST_Y          54
+#define LIST_ROW        18
+#define LIST_ROWS       9
+#define LIST_MAX        256
+#define COLOR_LIST_BAR  RGB(0x5A, 0x44, 0x08)
+
+typedef struct
+{
+    char file[80];          // as in the folder
+    char label[32];         // upper-cased name shown in the list
+    int iwad;               // the file is an IWAD
+    int base;               // games[] index for a PWAD (-1: none present)
+    const char *need;       // the IWAD a PWAD needs, if it is missing
+} custom_t;
+
+static int CustomCompare(const void *a, const void *b)
+{
+    return strcasecmp(((const custom_t *) a)->file,
+                      ((const custom_t *) b)->file);
+}
+
+// The present game with index first in the list, else -1.
+static int FirstPresent(const int *order, int n)
+{
+    int i;
+
+    for (i = 0; i < n; ++i)
+    {
+        if (games[order[i]].present)
+        {
+            return order[i];
+        }
+    }
+    return -1;
+}
+
+static int ScanCustom(custom_t **out, int highlighted)
+{
+    DIR *dir = opendir(".");
+    struct dirent *de;
+    custom_t *list;
+    int n = 0;
+
+    *out = NULL;
+    if (dir == NULL)
+    {
+        return 0;
+    }
+    list = malloc(LIST_MAX * sizeof(custom_t));
+    if (list == NULL)
+    {
+        closedir(dir);
+        return 0;
+    }
+
+    while (n < LIST_MAX && (de = readdir(dir)) != NULL)
+    {
+        const char *name = de->d_name;
+        size_t len = strlen(name);
+        custom_t *c = &list[n];
+        wad_t wad;
+        int i, maps = 0, episodes = 0;
+        char *ch;
+
+        if (len < 5 || len >= sizeof(c->file)
+         || strcasecmp(name + len - 4, ".wad") != 0
+         || !FileExists(name) || !WadOpen(&wad, name))
+        {
+            continue;
+        }
+        memset(c, 0, sizeof(*c));
+        snprintf(c->file, sizeof(c->file), "%s", name);
+        snprintf(c->label, sizeof(c->label), "%.*s", (int) (len - 4), name);
+        for (ch = c->label; *ch; ++ch)
+        {
+            *ch = toupper((unsigned char) *ch);
+        }
+
+        fseek(wad.f, 0, SEEK_SET);
+        {
+            unsigned char id[4];
+
+            c->iwad = fread(id, 1, 4, wad.f) == 4 && id[0] == 'I';
+        }
+        for (i = 0; i < wad.numlumps; ++i)
+        {
+            const char *l = (const char *) wad.dir + i * 16 + 8;
+
+            if (strncasecmp(l, "MAP", 3) == 0 && isdigit((unsigned char) l[3])
+             && isdigit((unsigned char) l[4]) && l[5] == '\0')
+            {
+                maps = 1;
+            }
+            else if (toupper((unsigned char) l[0]) == 'E'
+                  && isdigit((unsigned char) l[1])
+                  && toupper((unsigned char) l[2]) == 'M'
+                  && isdigit((unsigned char) l[3]) && l[4] == '\0')
+            {
+                episodes = 1;
+            }
+        }
+        WadClose(&wad);
+
+        c->base = -1;
+        if (!c->iwad)
+        {
+            static const int doom2[] = { 1, 2, 3 }, doom1[] = { 0 };
+
+            if (maps)
+            {
+                c->base = FirstPresent(doom2, 3);
+                c->need = "DOOM2.WAD";
+            }
+            else if (episodes)
+            {
+                c->base = FirstPresent(doom1, 1);
+                c->need = "DOOM.WAD";
+            }
+            else
+            {
+                c->base = highlighted;
+                c->need = "AN IWAD";
+            }
+        }
+        ++n;
+    }
+    closedir(dir);
+
+    qsort(list, n, sizeof(custom_t), CustomCompare);
+    *out = list;
+    return n;
+}
+
+static int CustomUsable(const custom_t *c)
+{
+    return c->iwad || c->base >= 0;
+}
+
+// A small filled triangle pointing up (dir -1) or down (dir 1), centred on
+// cx, cy, as a stack of anti-aliased rows.
+static void DrawArrow(int cx, int cy, int dir, pixel32 c)
+{
+    int j;
+
+    for (j = 0; j < 5; ++j)
+    {
+        float hw = dir < 0 ? j + 0.5f : 4.5f - j;
+
+        RectAA(cx - hw, cy - 2.5f + j, cx + hw, cy - 1.5f + j, c);
+    }
+}
+
+static void DrawCustomList(const custom_t *list, int n, int sel, int top,
+                           int highlighted)
+{
+    int i;
+
+    // The highlighted game's background, dimmed under the list.
+    if (highlighted >= 0 && art[highlighted].backdrop.pix != NULL)
+    {
+        for (i = 0; i < SCREEN_H; ++i)
+        {
+            int x;
+
+            for (x = 0; x < SCREEN_W; ++x)
+            {
+                canvas[i * BUF_W + x] =
+                    Scale(art[highlighted].backdrop.pix[i * SCREEN_W + x], 90);
+            }
+        }
+    }
+    else
+    {
+        FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
+    }
+
+    DrawTextCentred(SCREEN_W / 2, 24, "CUSTOM WADS", 2, 256);
+
+    if (n == 0)
+    {
+        DrawTextCentred(SCREEN_W / 2, 110, "NO WAD FILES FOUND.", 1, 256);
+        DrawTextCentred(SCREEN_W / 2, 124,
+                        "COPY WADS TO PSP/GAME/DOOM/", 1, 256);
+    }
+
+    for (i = top; i < n && i < top + LIST_ROWS; ++i)
+    {
+        const custom_t *c = &list[i];
+        int y = LIST_Y + (i - top) * LIST_ROW;
+        int usable = CustomUsable(c), num;
+        char tag[40], label[32];
+        int tw, room;
+
+        if (c->iwad)
+        {
+            snprintf(tag, sizeof(tag), "IWAD");
+        }
+        else if (c->base >= 0)
+        {
+            snprintf(tag, sizeof(tag), "%s", games[c->base].label);
+        }
+        else
+        {
+            snprintf(tag, sizeof(tag), "NEEDS %s", c->need);
+        }
+
+        if (i == sel)
+        {
+            FillRect(LIST_X - 6, y - 3, LIST_W + 12, LIST_ROW - 1,
+                     COLOR_LIST_BAR);
+        }
+        num = !usable ? 110 : i == sel ? 256 : 180;
+
+        // The name, shortened to leave room for the tag.
+        tw = TextWidthF(tag, HINT_SCALE);
+        room = LIST_W - tw - 12;
+        snprintf(label, sizeof(label), "%s", c->label);
+        while (label[0] != '\0' && TextWidth(label, 2) > room)
+        {
+            label[strlen(label) - 1] = '\0';
+        }
+        DrawText(LIST_X, y, label, 2, num);
+        DrawTextF(LIST_X + LIST_W - tw, y + 2.5f, tag, HINT_SCALE,
+                  usable ? (i == sel ? 230 : 160) : 110);
+    }
+
+    if (top > 0)
+    {
+        DrawArrow(SCREEN_W / 2, LIST_Y - 9, -1, COLOR_BORDER);
+    }
+    if (top + LIST_ROWS < n)
+    {
+        DrawArrow(SCREEN_W / 2, LIST_Y + LIST_ROWS * LIST_ROW + 1, 1,
+                  COLOR_BORDER);
+    }
+
+    DrawHints(SCREEN_W / 2, HINT_CY, "{UD}SELECT  {X}START  {T}BACK", 170);
+    Show();
+}
+
+// The custom list until Triangle (returns -1) or a choice (its index in
+// *listp, which the caller frees).
+static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
+                         int highlighted)
+{
+    SceCtrlData pad;
+    custom_t *list;
+    char last[80];
+    int n, sel = 0, top = 0, armed = 1, i;
+
+    n = ScanCustom(&list, highlighted);
+    *listp = list;
+    *count = n;
+    printf("Launcher: custom list, %d WAD(s)\n", n);
+
+    // Start on the WAD chosen last time, else the first usable one.
+    ReadLastFile(last, sizeof(last));
+    for (i = 0; i < n; ++i)
+    {
+        if (strcasecmp(list[i].file, last) == 0)
+        {
+            sel = i;
+            break;
+        }
+    }
+    top = sel >= LIST_ROWS ? sel - LIST_ROWS + 1 : 0;
+    DrawCustomList(list, n, sel, top, highlighted);
+
+    for (;;)
+    {
+        unsigned int pressed;
+        int moved = sel, stick, dir = 0;
+
+        sceDisplayWaitVblankStart();
+        sceCtrlReadBufferPositive(&pad, 1);
+        pressed = pad.Buttons & ~*prev;
+        *prev = pad.Buttons;
+
+        stick = pad.Ly - 128;
+        if (stick > -40 && stick < 40)
+        {
+            armed = 1;
+        }
+        else if (armed && (stick <= -80 || stick >= 80))
+        {
+            dir = stick < 0 ? -1 : 1;
+            armed = 0;
+        }
+
+        if (pressed & PSP_CTRL_TRIANGLE)
+        {
+            PlaySound(&snd_move);
+            return -1;
+        }
+        if (n == 0)
+        {
+            continue;
+        }
+
+        if ((pressed & PSP_CTRL_UP) || dir < 0)
+        {
+            moved = sel > 0 ? sel - 1 : 0;
+        }
+        else if ((pressed & PSP_CTRL_DOWN) || dir > 0)
+        {
+            moved = sel < n - 1 ? sel + 1 : n - 1;
+        }
+        else if (pressed & (PSP_CTRL_LEFT | PSP_CTRL_LTRIGGER))
+        {
+            moved = sel > LIST_ROWS ? sel - LIST_ROWS : 0;
+        }
+        else if (pressed & (PSP_CTRL_RIGHT | PSP_CTRL_RTRIGGER))
+        {
+            moved = sel + LIST_ROWS < n ? sel + LIST_ROWS : n - 1;
+        }
+        else if ((pressed & (PSP_CTRL_CROSS | PSP_CTRL_START))
+              && CustomUsable(&list[sel]))
+        {
+            PlaySound(&snd_select);
+            return sel;
+        }
+
+        if (moved != sel)
+        {
+            PlaySound(&snd_move);
+            sel = moved;
+            if (sel < top)
+            {
+                top = sel;
+            }
+            else if (sel >= top + LIST_ROWS)
+            {
+                top = sel - LIST_ROWS + 1;
+            }
+            DrawCustomList(list, n, sel, top, highlighted);
+        }
+    }
+}
+
 const char *PSP_ChooseGame(void)
 {
     SceCtrlData pad;
     unsigned int prev;
     int selected = -1, any = 0, stick_armed = 1, i, music_vol;
+    static char chosen[80];
 
     for (i = 0; i < NUM_GAMES; ++i)
     {
@@ -1712,6 +2111,55 @@ const char *PSP_ChooseGame(void)
         pressed = pad.Buttons & ~prev;
         prev = pad.Buttons;
 
+        if (pressed & PSP_CTRL_TRIANGLE)
+        {
+            custom_t *list;
+            int n, c;
+
+            PlaySound(&snd_move);
+            c = RunCustomList(&list, &n, &prev, selected);
+            if (c >= 0)
+            {
+                const custom_t *e = &list[c];
+
+                snprintf(chosen, sizeof(chosen), "%s",
+                         e->iwad ? e->file : games[e->base].iwad);
+                WriteLastFile(e->file);
+
+                // The four IWADs keep their own folders.
+                for (i = 0; i < NUM_GAMES; ++i)
+                {
+                    if (strcasecmp(e->file, games[i].iwad) == 0)
+                    {
+                        break;
+                    }
+                }
+                if (i == NUM_GAMES)
+                {
+                    char dir[64];
+
+                    snprintf(custom_name, sizeof(custom_name), "%.*s",
+                             (int) (strlen(e->file) - 4), e->file);
+                    if (!e->iwad)
+                    {
+                        snprintf(custom_pwad, sizeof(custom_pwad), "%s",
+                                 e->file);
+                        snprintf(custom_base, sizeof(custom_base), "%s",
+                                 games[e->base].name);
+                    }
+                    snprintf(dir, sizeof(dir), "music/%s", custom_name);
+                    MakeDir(dir);
+                }
+                printf("Launcher: starting %s (-iwad %s%s%s)\n", e->file,
+                       chosen, custom_pwad[0] ? " -file " : "", custom_pwad);
+                free(list);
+                goto start;
+            }
+            free(list);
+            DrawScreen(selected, any);
+            continue;
+        }
+
         if (!any)
         {
             continue;       // only HOME (exit callback) leaves
@@ -1756,10 +2204,12 @@ const char *PSP_ChooseGame(void)
         }
     }
 
-    WriteLastGame(selected);
+    WriteLastFile(games[selected].iwad);
     printf("Launcher: starting %s (%s)\n", games[selected].title,
            games[selected].iwad);
+    snprintf(chosen, sizeof(chosen), "%s", games[selected].iwad);
 
+start:
     // Until the engine's video takes over.
     FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
     DrawTextCentred(SCREEN_W / 2, SCREEN_H / 2 - 4, "LOADING...", 2, 256);
@@ -1769,12 +2219,29 @@ const char *PSP_ChooseGame(void)
     PSPMp3_PreviewEnd();
     FreeArt();
 
-    return games[selected].iwad;
+    return chosen;
+}
+
+const char *PSP_ChosenPwad(void)
+{
+    return custom_pwad[0] != '\0' ? custom_pwad : NULL;
+}
+
+const char *PSP_BaseGameName(void)
+{
+    return custom_base[0] != '\0' ? custom_base : NULL;
 }
 
 void PSP_SetGameName(const char *iwadname)
 {
     char *dot;
+
+    // A custom WAD's own folders.
+    if (custom_name[0] != '\0')
+    {
+        snprintf(game_name, sizeof(game_name), "%s", custom_name);
+        return;
+    }
 
     snprintf(game_name, sizeof(game_name), "%s", iwadname);
     dot = strrchr(game_name, '.');

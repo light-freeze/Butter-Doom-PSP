@@ -1453,6 +1453,72 @@ AM_drawThings
     }
 }
 
+#ifdef __PSP__
+#include "i_swap.h"
+
+// Map marks at 1.5x (user's request): each screen pixel takes the patch pixel
+// at 2/3 of its offset (nearest), clipped to the map window.
+#define AM_PSP_MARK_NUM 3
+#define AM_PSP_MARK_DEN 2
+
+static void AM_PSPDrawMark(int x, int y, patch_t *patch)
+{
+    int w = SHORT(patch->width), h = SHORT(patch->height);
+    int sw = (w * AM_PSP_MARK_NUM + AM_PSP_MARK_DEN - 1) / AM_PSP_MARK_DEN;
+    int sh = (h * AM_PSP_MARK_NUM + AM_PSP_MARK_DEN - 1) / AM_PSP_MARK_DEN;
+    byte pix[16 * 16];
+    byte opaque[16 * 16];
+    int col, dx, dy;
+
+    if (w > 16 || h > 16)
+    {
+        return;
+    }
+    memset(opaque, 0, sizeof(opaque));
+    for (col = 0; col < w; col++)
+    {
+        column_t *column =
+            (column_t *) ((byte *) patch + LONG(patch->columnofs[col]));
+
+        while (column->topdelta != 0xff)
+        {
+            byte *source = (byte *) column + 3;
+            int row = column->topdelta, count = column->length;
+
+            while (count-- > 0 && row < h)
+            {
+                pix[row * 16 + col] = *source++;
+                opaque[row * 16 + col] = 1;
+                row++;
+            }
+            column = (column_t *) ((byte *) column + column->length + 4);
+        }
+    }
+
+    x -= SHORT(patch->leftoffset) * AM_PSP_MARK_NUM / AM_PSP_MARK_DEN;
+    y -= SHORT(patch->topoffset) * AM_PSP_MARK_NUM / AM_PSP_MARK_DEN;
+    for (dy = 0; dy < sh; dy++)
+    {
+        int sy = dy * AM_PSP_MARK_DEN / AM_PSP_MARK_NUM;
+
+        if (y + dy < f_y || y + dy >= f_y + f_h)
+        {
+            continue;
+        }
+        for (dx = 0; dx < sw; dx++)
+        {
+            int sx = dx * AM_PSP_MARK_DEN / AM_PSP_MARK_NUM;
+
+            if (x + dx < f_x || x + dx >= f_x + f_w || !opaque[sy * 16 + sx])
+            {
+                continue;
+            }
+            fb[(y + dy) * f_w + x + dx] = pix[sy * 16 + sx];
+        }
+    }
+}
+#endif
+
 void AM_drawMarks(void)
 {
     int i, fx, fy, w, h;
@@ -1465,10 +1531,18 @@ void AM_drawMarks(void)
 	    //      h = SHORT(marknums[i]->height);
 	    w = 5; // because something's wrong with the wad, i guess
 	    h = 6; // because something's wrong with the wad, i guess
+#ifdef __PSP__
+	    w = (w * AM_PSP_MARK_NUM + AM_PSP_MARK_DEN - 1) / AM_PSP_MARK_DEN;
+	    h = (h * AM_PSP_MARK_NUM + AM_PSP_MARK_DEN - 1) / AM_PSP_MARK_DEN;
+#endif
 	    fx = CXMTOF(markpoints[i].x);
 	    fy = CYMTOF(markpoints[i].y);
 	    if (fx >= f_x && fx <= f_w - w && fy >= f_y && fy <= f_h - h)
+#ifdef __PSP__
+		AM_PSPDrawMark(fx, fy, marknums[i]);
+#else
 		V_DrawPatch(fx, fy, marknums[i]);
+#endif
 	}
     }
 
