@@ -2504,10 +2504,101 @@ void M_SetConfigFilenames(const char *main_config, const char *extra_config)
 // M_SaveDefaults
 //
 
+#ifdef __PSP__
+// Settings kept per game (user's request: the volumes; music packs and
+// WADs differ in loudness). Everything else stays shared in default.cfg.
+// A game without its own file starts from these defaults (Doom's, as in
+// s_sound.c), not from another game's values (user's choice).
+static const struct
+{
+    const char *name;
+    const char *def;
+} psp_game_vars[] = {
+    { "sfx_volume",   "8" },
+    { "music_volume", "8" },
+};
+static char *psp_game_config;
+
+static boolean IsPSPGameVar(const char *name)
+{
+    int i;
+
+    for (i = 0; i < arrlen(psp_game_vars); ++i)
+    {
+        if (!strcmp(name, psp_game_vars[i].name))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void M_PSPLoadGameDefaults(const char *game)
+{
+    char name[80], value[100];
+    FILE *f;
+    int i;
+
+    if (game == NULL)
+    {
+        return;
+    }
+    M_MakeDirectory("settings");
+    psp_game_config = M_StringJoin("settings", DIR_SEPARATOR_S, game, ".cfg",
+                                   NULL);
+
+    // The defaults first; the game's file overrides them.
+    for (i = 0; i < arrlen(psp_game_vars); ++i)
+    {
+        M_SetVariable(psp_game_vars[i].name, psp_game_vars[i].def);
+    }
+
+    f = M_fopen(psp_game_config, "r");
+    if (f == NULL)
+    {
+        return;
+    }
+    while (fscanf(f, "%79s %99[^\n]\n", name, value) == 2)
+    {
+        if (IsPSPGameVar(name))
+        {
+            M_SetVariable(name, value);
+        }
+    }
+    fclose(f);
+}
+
+static void SavePSPGameDefaults(void)
+{
+    FILE *f;
+    int i;
+
+    if (psp_game_config == NULL)
+    {
+        return;
+    }
+    f = M_fopen(psp_game_config, "w");
+    if (f == NULL)
+    {
+        printf("Game settings: can't write %s\n", psp_game_config);
+        return;
+    }
+    for (i = 0; i < arrlen(psp_game_vars); ++i)
+    {
+        fprintf(f, "%s %i\n", psp_game_vars[i].name,
+                M_GetIntVariable(psp_game_vars[i].name));
+    }
+    fclose(f);
+}
+#endif
+
 void M_SaveDefaults (void)
 {
     SaveDefaultCollection(&doom_defaults);
     SaveDefaultCollection(&extra_defaults);
+#ifdef __PSP__
+    SavePSPGameDefaults();
+#endif
 }
 
 //

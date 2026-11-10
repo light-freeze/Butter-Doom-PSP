@@ -24,6 +24,11 @@
 
 void M_LoadDefaults(void);
 void M_SaveDefaults(void);
+#ifdef __PSP__
+// Per-game settings (the volumes) in settings/<game>.cfg, over default.cfg;
+// M_SaveDefaults writes them there too. Call once the game is known.
+void M_PSPLoadGameDefaults(const char *game);
+#endif
 void M_SaveDefaultsAlternate(const char *main, const char *extra);
 void M_SetConfigDir(const char *dir);
 void M_SetMusicPackDir(void);

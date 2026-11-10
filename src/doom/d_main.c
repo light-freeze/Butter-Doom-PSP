@@ -1866,6 +1866,8 @@ void D_DoomMain (void)
     PSP_SetGameName(D_SaveGameIWADName(gamemission, gamevariant));
     // A custom WAD from the picker's list has its own saves/<name>/.
     savegamedir = M_GetSaveGameDir(PSP_GameName());
+    // The game's own volumes (settings/<game>.cfg).
+    M_PSPLoadGameDefaults(PSP_GameName());
 #else
     savegamedir = M_GetSaveGameDir(D_SaveGameIWADName(gamemission, gamevariant));
 #endif

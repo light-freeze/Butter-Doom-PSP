@@ -1252,7 +1252,7 @@ typedef struct
 
 static sound_t snd_move, snd_select;
 
-static int ReadVolume(const char *name);
+static int ReadVolume(int game, const char *name);
 static int have_sounds;
 
 static SceUID snd_thread = -1;
@@ -1369,10 +1369,15 @@ static int SoundThread(SceSize args, void *argp)
     return 0;
 }
 
-static void StartSounds(void)
+// Doom: sfx_volume 0-15 -> 0-120 of 127, the highlighted game's.
+static void SetSoundVolume(int game)
 {
-    // Doom: sfx_volume 0-15 -> 0-120 of 127.
-    snd_vol = ReadVolume("sfx_volume") * 8 * PSP_AUDIO_VOLUME_MAX / 127;
+    snd_vol = ReadVolume(game, "sfx_volume") * 8 * PSP_AUDIO_VOLUME_MAX / 127;
+}
+
+static void StartSounds(int game)
+{
+    SetSoundVolume(game);
 
     snd_ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, SND_BLOCK,
                                PSP_AUDIO_FORMAT_STEREO);
@@ -1490,14 +1495,20 @@ static void FindMusic(int i, wad_t *wad)
            games[i].name, names[0][0] ? names[0] : names[1]);
 }
 
-// music_volume or sfx_volume (0-15) from the config, as the game will play
-// it.
-static int ReadVolume(const char *name)
+// music_volume or sfx_volume (0-15) as the game will play it: from its own
+// settings/<game>.cfg (m_config.c), else Doom's default.
+static int ReadVolume(int game, const char *name)
 {
-    char line[128], key[32];
+    char line[128], key[32], path[64];
     int vol = 8;    // Doom's default for both
-    FILE *f = fopen("default.cfg", "r");
+    FILE *f;
 
+    if (game < 0)
+    {
+        return vol;
+    }
+    snprintf(path, sizeof(path), "settings/%s.cfg", games[game].name);
+    f = fopen(path, "r");
     if (f == NULL)
     {
         return vol;
@@ -1506,8 +1517,8 @@ static int ReadVolume(const char *name)
     {
         int v;
 
-        if (sscanf(line, "%31s %d", key, &v) == 2 && strcmp(key, name) == 0
-         && v >= 0 && v <= 15)
+        if (sscanf(line, "%31s %d", key, &v) == 2
+         && strcmp(key, name) == 0 && v >= 0 && v <= 15)
         {
             vol = v;
         }
@@ -1516,10 +1527,11 @@ static int ReadVolume(const char *name)
     return vol;
 }
 
-static void PlayMusic(int selected, int vol)
+static void PlayMusic(int selected)
 {
     PSPMp3_PreviewPlay(selected >= 0 && games[selected].music_path[0]
-                       ? games[selected].music_path : NULL, vol * 8);
+                       ? games[selected].music_path : NULL,
+                       ReadVolume(selected, "music_volume") * 8);
 }
 
 static void LoadArt(int i)
@@ -2032,7 +2044,7 @@ const char *PSP_ChooseGame(void)
 {
     SceCtrlData pad;
     unsigned int prev;
-    int selected = -1, any = 0, stick_armed = 1, i, music_vol;
+    int selected = -1, any = 0, stick_armed = 1, i;
     static char chosen[80];
 
     for (i = 0; i < NUM_GAMES; ++i)
@@ -2093,9 +2105,8 @@ const char *PSP_ChooseGame(void)
     DrawScreen(selected, any);
 
     // The highlighted game's track (games[].music).
-    music_vol = ReadVolume("music_volume");
-    PlayMusic(selected, music_vol);
-    StartSounds();
+    PlayMusic(selected);
+    StartSounds(selected);
 
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
@@ -2201,10 +2212,11 @@ const char *PSP_ChooseGame(void)
 
         if (moved != selected)
         {
-            PlaySound(&snd_move);
             selected = moved;
+            SetSoundVolume(selected);
+            PlaySound(&snd_move);
             DrawScreen(selected, any);
-            PlayMusic(selected, music_vol);
+            PlayMusic(selected);
         }
     }
 
