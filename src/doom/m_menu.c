@@ -69,12 +69,18 @@
 #include "m_config.h"
 
 // Options > Controls is drawn this many pixels below its row, so it
-// doesn't crowd the entry above (its text is taller than the others).
-#define PSP_CONTROLS_ENTRY_DROP 3
+// doesn't crowd the entry above (its picture is taller than the others).
+// User-tuned: 3, then 2 px higher.
+#define PSP_CONTROLS_ENTRY_DROP 1
 
 // Native widescreen ignores the screen size, so the Options menu drops
 // "Screen Size" and its slider row (M_Init, M_DrawOptions).
 static boolean psp_no_screensize;
+
+// The Options entry and the Controls page title (M_Init), or NULL.
+#include "psp_art.h"
+static patch_t *psp_controls_patch;
+static patch_t *psp_controls_title_patch;
 #endif
 
 
@@ -120,6 +126,56 @@ char gammamsg[5][26] =
     GAMMALVL3,
     GAMMALVL4
 };
+
+#ifdef __PSP__
+// Crispy Doom's gamma messages (its gammamsg, d_englsh.h GAMMALVL*) for
+// psp_gamma 0-17; vanilla's DEHACKED-replaceable ones at levels 9-17 odd.
+static const char *M_PSPGammaMessage(int level)
+{
+    static const char *const crispy[PSP_GAMMA_LEVELS] =
+    {
+        "Gamma correction level -4",
+        "Gamma correction level -3.6",
+        "Gamma correction level -3.2",
+        "Gamma correction level -2.8",
+        "Gamma correction level -2.4",
+        "Gamma correction level -2.0",
+        "Gamma correction level -1.6",
+        "Gamma correction level -1.2",
+        "Gamma correction level -0.8",
+        NULL,
+        "Gamma correction level 0.5",
+        NULL,
+        "Gamma correction level 1.5",
+        NULL,
+        "Gamma correction level 2.5",
+        NULL,
+        "Gamma correction level 3.5",
+        NULL,
+    };
+
+    return crispy[level] != NULL
+         ? crispy[level] : DEH_String(gammamsg[(level - PSP_GAMMA_OFF) / 2]);
+}
+
+// Gamma up (dir 1) or down (-1), stopping at the ends (the gamma buttons),
+// or round from the top (dir 0: F11, as Crispy).
+static void M_PSPStepGamma(int dir)
+{
+    if (dir == 0)
+    {
+        psp_gamma = (psp_gamma + 1) % PSP_GAMMA_LEVELS;
+    }
+    else
+    {
+        psp_gamma += dir;
+        psp_gamma = psp_gamma < 0 ? 0 : psp_gamma >= PSP_GAMMA_LEVELS
+                                      ? PSP_GAMMA_LEVELS - 1 : psp_gamma;
+    }
+    players[consoleplayer].message = M_PSPGammaMessage(psp_gamma);
+    I_SetPalette(W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE));
+}
+#endif
 
 // we are going to be entering a savegame string
 int			saveStringEnter;              
@@ -1200,11 +1256,25 @@ void M_DrawOptions(void)
                                       PU_CACHE));
 
 #ifdef __PSP__
-    // "Controls" has no graphic in the IWAD: the HUD font at 2x.
-    M_PSPWriteTextScaled(OptionsDef.x,
-                         OptionsDef.y + LINEHEIGHT * (psp_controls
-                                                      - (psp_no_screensize ? 2 : 0))
-                         + 1 + PSP_CONTROLS_ENTRY_DROP, "CONTROLS", 2);
+    // "Controls" has no graphic in the IWAD: the user's picture (as tall as
+    // the others plus a pixel, lowered like the text was), else the HUD
+    // font at 2x.
+    {
+        int y = OptionsDef.y + LINEHEIGHT * (psp_controls
+                                             - (psp_no_screensize ? 2 : 0));
+
+        if (psp_controls_patch != NULL)
+        {
+            V_DrawPatchDirect(OptionsDef.x, y + PSP_CONTROLS_ENTRY_DROP,
+                              psp_controls_patch);
+        }
+        else
+        {
+            M_PSPWriteTextScaled(OptionsDef.x,
+                                 y + 1 + PSP_CONTROLS_ENTRY_DROP,
+                                 "CONTROLS", 2);
+        }
+    }
 #endif
 
 #ifdef __PSP__
@@ -1500,6 +1570,10 @@ static psp_control_t psp_control_list[] =
     { "RUN (HOLD)",     &joybspeed },
     { "STRAFE (HOLD)",  &joybstrafe },
     { "AUTOMAP",        &joybautomap },
+    { "QUICK SAVE",     &joybquicksave },
+    { "QUICK LOAD",     &joybquickload },
+    { "GAMMA UP",       &joybgammaup },
+    { "GAMMA DOWN",     &joybgammadown },
 };
 
 #define NUM_PSP_CONTROLS ((int) arrlen(psp_control_list))
@@ -1510,7 +1584,8 @@ static psp_control_t psp_control_list[] =
 static void M_PSPControlsSelect(int choice);
 static void M_DrawPSPControls(void);
 
-#define PSP_CONTROLS_TOP     38     // y of the first visible row
+#define PSP_CONTROLS_TOP     40     // y of the first visible row
+#define PSP_CONTROLS_TITLE_Y 21     // centre row of the page title
 
 static void M_PSPDeadZone(int choice);
 static void M_PSPPrecisionZone(int choice);
@@ -1552,6 +1627,10 @@ enum
 // defaults".
 static menuitem_t PSPControlsMenu[] =
 {
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
@@ -1613,13 +1692,8 @@ static const char *M_PSPButtonName(int button)
     }
 }
 
-// Largest raw nub distance from the centre (128) seen in each direction
-// since the Controls page was opened: left, right, up, down.
-static int psp_nub_max[4];
-
 static void M_PSPControls(int choice)
 {
-    memset(psp_nub_max, 0, sizeof(psp_nub_max));
     M_SetupNextMenu(&PSPControlsDef);
 }
 
@@ -1744,6 +1818,17 @@ static void M_PSPBind(int button)
 
     // Save now: leaving with HOME doesn't save the configuration.
     M_SaveDefaults();
+}
+
+// Square on a control's row: no button for it at all.
+static void M_PSPUnbind(int row)
+{
+    if (row < NUM_PSP_CONTROLS && *psp_control_list[row].binding != -1)
+    {
+        *psp_control_list[row].binding = -1;
+        M_SaveDefaults();
+        S_StartSound(NULL, sfx_pistol);
+    }
 }
 
 static boolean M_PSPControlsResponder(event_t *ev)
@@ -1938,11 +2023,19 @@ static void M_DrawPSPControls(void)
     {
         const char *hint = "START CANCELS";
 
-        M_PSPWriteTextScaled(160 - M_StringWidth(hint), 12, hint, 2);
+        M_PSPWriteTextScaled(160 - M_StringWidth(hint),
+                             PSP_CONTROLS_TITLE_Y - 7, hint, 2);
+    }
+    else if (psp_controls_title_patch != NULL)
+    {
+        V_DrawPatchDirect(160 - SHORT(psp_controls_title_patch->width) / 2,
+                          PSP_CONTROLS_TITLE_Y - SHORT(psp_controls_title_patch->height) / 2,
+                          psp_controls_title_patch);
     }
     else
     {
-        M_PSPWriteTextScaled(160 - M_StringWidth("CONTROLS"), 12,
+        M_PSPWriteTextScaled(160 - M_StringWidth("CONTROLS"),
+                             PSP_CONTROLS_TITLE_Y - 7,
                              "CONTROLS", 2);
     }
 
@@ -1972,31 +2065,17 @@ static void M_DrawPSPControls(void)
     }
     if (psp_controls_scroll + PSP_CONTROLS_ROWS < rows)
     {
-        M_PSPDrawArrow(160, PSP_CONTROLS_TOP + LINEHEIGHT * PSP_CONTROLS_ROWS,
+        M_PSPDrawArrow(160,
+                       PSP_CONTROLS_TOP + LINEHEIGHT * PSP_CONTROLS_ROWS - 4,
                        false);
     }
 
-    // Live raw nub readout, distance from the centre (0-128) along each
-    // axis, and the largest seen in each direction since the page opened.
-    // Deflection counts as full from 124; the dead zone ends at
-    // 128 * dead zone / 100.
+    // Square clears the selected control's button.
+    if (psp_bind_state == PSP_BIND_IDLE && itemOn < NUM_PSP_CONTROLS)
     {
-        char text[64];
-        int x, y, dx, dy;
+        const char *hint = "{S} unbind";
 
-        I_PSPNubRaw(&x, &y);
-        dx = x - 128;
-        dy = y - 128;
-        if (-dx > psp_nub_max[0]) psp_nub_max[0] = -dx;
-        if (dx > psp_nub_max[1]) psp_nub_max[1] = dx;
-        if (-dy > psp_nub_max[2]) psp_nub_max[2] = -dy;
-        if (dy > psp_nub_max[3]) psp_nub_max[3] = dy;
-
-        M_snprintf(text, sizeof(text),
-                   "STICK X %d Y %d  MAX L%d R%d U%d D%d",
-                   dx, dy, psp_nub_max[0], psp_nub_max[1],
-                   psp_nub_max[2], psp_nub_max[3]);
-        M_WriteText(160 - M_StringWidth(text) / 2, 159, text);
+        M_WriteText(160 - M_StringWidth(hint) / 2, 157, hint);
     }
 }
 #endif
@@ -2525,6 +2604,7 @@ boolean M_Responder (event_t* ev)
 #define MENU_JOYB_CONFIRM 0
 #define MENU_JOYB_BACK    1
 #define MENU_JOYB_RENAME  3     // Triangle, on the save list
+#define MENU_JOYB_UNBIND  2     // Square, on the Controls page
 #else
 #define MENU_JOYB_CONFIRM joybfire
 #define MENU_JOYB_BACK    joybuse
@@ -2535,6 +2615,12 @@ boolean M_Responder (event_t* ev)
              && !messageToPrint && !saveStringEnter)
             {
                 M_PSPRenameSave(itemOn);
+                return true;
+            }
+            if (JOY_BUTTON_PRESSED(MENU_JOYB_UNBIND)
+             && currentMenu == &PSPControlsDef && !messageToPrint)
+            {
+                M_PSPUnbind(itemOn);
                 return true;
             }
 #endif
@@ -2585,6 +2671,28 @@ boolean M_Responder (event_t* ev)
             key = key_menu_activate;
             JOY_BUTTON_WAIT();
         }
+#ifdef __PSP__
+        // Quick save / load buttons act as F6 / F9; the gamma buttons step
+        // it up or down (all outside the menu).
+        else if (!menuactive && JOY_BUTTON_PRESSED(joybquicksave))
+        {
+            key = key_menu_qsave;
+        }
+        else if (!menuactive && JOY_BUTTON_PRESSED(joybquickload))
+        {
+            key = key_menu_qload;
+        }
+        else if (!menuactive && JOY_BUTTON_PRESSED(joybgammaup))
+        {
+            M_PSPStepGamma(1);
+            return true;
+        }
+        else if (!menuactive && JOY_BUTTON_PRESSED(joybgammadown))
+        {
+            M_PSPStepGamma(-1);
+            return true;
+        }
+#endif
     }
     else
     {
@@ -2724,6 +2832,16 @@ boolean M_Responder (event_t* ev)
                 return false;
             }
 	}
+#ifdef __PSP__
+        // A held D-pad direction repeats as menu up/down/left/right, so the
+        // D-pad button that opened a "press {X}" message (quick load with
+        // no quick save slot) dismissed it at once. Directions never do.
+        else if (key == key_menu_up || key == key_menu_down
+              || key == key_menu_left || key == key_menu_right)
+        {
+            return true;
+        }
+#endif
 
 	menuactive = messageLastMenuActive;
 	messageToPrint = 0;
@@ -2731,7 +2849,11 @@ boolean M_Responder (event_t* ev)
 	    messageRoutine(key);
 
 #ifdef __PSP__
-        if (psp_message_keeps_menu)
+        // Circle on a "press {X}" message opened from the menu (such as
+        // "you can't save if you aren't playing") goes back to the menu.
+        if (psp_message_keeps_menu
+         || (!messageNeedsInput && messageLastMenuActive
+          && key == key_menu_back))
         {
             psp_message_keeps_menu = false;
             menuactive = true;
@@ -2842,11 +2964,15 @@ boolean M_Responder (event_t* ev)
         }
         else if (key == key_menu_gamma)    // gamma toggle
         {
+#ifdef __PSP__
+	    M_PSPStepGamma(0);
+#else
 	    usegamma++;
 	    if (usegamma > 4)
 		usegamma = 0;
 	    players[consoleplayer].message = DEH_String(gammamsg[usegamma]);
             I_SetPalette (W_CacheLumpName (DEH_String("PLAYPAL"),PU_CACHE));
+#endif
 	    return true;
 	}
     }
@@ -2974,12 +3100,31 @@ boolean M_Responder (event_t* ev)
         // Go back to previous menu
 
 	currentMenu->lastOn = itemOn;
+#ifdef __PSP__
+	// The save list opened by quick save (no slot picked yet) closes
+	// completely instead of going back to the main menu.
+	if (currentMenu == &SaveDef && quickSaveSlot == -2)
+	{
+	    quickSaveSlot = -1;
+	    M_ClearMenus();
+	    S_StartSound(NULL, sfx_swtchx);
+	    return true;
+	}
+#endif
 	if (currentMenu->prevMenu)
 	{
 	    currentMenu = currentMenu->prevMenu;
 	    itemOn = currentMenu->lastOn;
 	    S_StartSound(NULL,sfx_swtchn);
 	}
+#ifdef __PSP__
+	// Circle on the top menu closes it (in a game or over the demos).
+	else
+	{
+	    M_ClearMenus();
+	    S_StartSound(NULL, sfx_swtchx);
+	}
+#endif
 	return true;
     }
 
@@ -3027,6 +3172,15 @@ void M_StartControlPanel (void)
     menuactive = 1;
     currentMenu = &MainDef;         // JDC
     itemOn = currentMenu->lastOn;   // JDC
+#ifdef __PSP__
+    // A quick save slot pick left unfinished (the menu was closed) is over:
+    // the save list opened from here is the normal one. M_QuickSave sets
+    // -2 again after calling this.
+    if (quickSaveSlot == -2)
+    {
+        quickSaveSlot = -1;
+    }
+#endif
 }
 
 // Display OPL debug messages - hack for GENMIDI development.
@@ -3288,6 +3442,18 @@ void M_Init (void)
     // had no way back: its page's prevMenu was NULL).
     ReadDef1.prevMenu = &MainDef;
     ReadDef2.prevMenu = &MainDef;
+
+    // The user's "Controls" (Options entry) and "CONTROLS" (page title)
+    // pictures, at Doom's pixel size, as menu patches in this IWAD's
+    // palette. NULL: the HUD font at 2x.
+    psp_controls_patch = PSP_ArtPatch("doom-bigupper-controls", 1, 1,
+                                      W_CacheLumpName(DEH_String("PLAYPAL"),
+                                                      PU_CACHE),
+                                      PSP_TRANSPARENT_INDEX);
+    psp_controls_title_patch =
+        PSP_ArtPatch("doom-bigupper-controls_caps", 1, 1,
+                     W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE),
+                     PSP_TRANSPARENT_INDEX);
 #endif
 
     // Versions of doom.exe before the Ultimate Doom release only had

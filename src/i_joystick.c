@@ -48,7 +48,17 @@ static SDL_Joystick *joystick = NULL;
 // 2: the 2026-11-06 button layout. 3, 4: raise the stick dead zone to the
 // new default (bindings kept). 5: the 2026-11-09 stick defaults (dead zone,
 // turn/edge speeds, edge ramp, precision zone/speed, mouse sensitivity).
-#define PSP_CONTROLS_VERSION 5
+// 6: quick save / quick load on D-pad left / right (if those are free).
+// 7: walk/run and strafe unbound by default (only if still on their old
+// defaults, D-pad up / down).
+// 8: (a 9-level gamma on D-pad up; usegamma was doubled.)
+// 9: Crispy's 18 gamma levels in psp_gamma (from usegamma); increase /
+// decrease gamma on D-pad up / down (if free).
+#define PSP_CONTROLS_VERSION 9
+#define PSP_CONTROLS_GAMMA9_VERSION 8
+#define PSP_CONTROLS_GAMMA_VERSION 9
+#define PSP_CONTROLS_UNBIND_VERSION 7
+#define PSP_CONTROLS_QUICKSAVE_VERSION 6
 #define PSP_CONTROLS_STICK_VERSION 5
 #define PSP_CONTROLS_LAYOUT_VERSION 2
 static int psp_controls_version = 0;
@@ -76,14 +86,6 @@ int psp_stick_dead_zone = PSP_STICK_DEAD_ZONE_DEFAULT;
 // Two-stage turn curve settings (i_joystick.h, g_game.c).
 int psp_precision_zone = PSP_PRECISION_ZONE_DEFAULT;
 int psp_precision_speed = PSP_PRECISION_SPEED_DEFAULT;
-
-static int psp_nub_raw_x = 128, psp_nub_raw_y = 128;
-
-void I_PSPNubRaw(int *x, int *y)
-{
-    *x = psp_nub_raw_x;
-    *y = psp_nub_raw_y;
-}
 
 int psp_turn_speed = PSP_TURN_SPEED_DEFAULT;
 int psp_edge_speed = PSP_EDGE_SPEED_DEFAULT;
@@ -524,8 +526,6 @@ void I_UpdateGamepad(void)
             {
                 axis_values[SDL_CONTROLLER_AXIS_LEFTX] = PSP_NubAxis(pad.Lx);
                 axis_values[SDL_CONTROLLER_AXIS_LEFTY] = PSP_NubAxis(pad.Ly);
-                psp_nub_raw_x = pad.Lx;
-                psp_nub_raw_y = pad.Ly;
             }
         }
 #define joystick_x_dead_zone      0
@@ -582,8 +582,6 @@ int I_PSPNubTurn(int *value)
         return 1;
     }
 
-    psp_nub_raw_x = pad.Lx;
-    psp_nub_raw_y = pad.Ly;
     v = PSP_NubAxis(pad.Lx);
     *value = joystick_x_invert ? -v : v;
     return 1;
@@ -682,6 +680,67 @@ void I_InitJoystick(void)
         psp_precision_zone = PSP_PRECISION_ZONE_DEFAULT;
         psp_precision_speed = PSP_PRECISION_SPEED_DEFAULT;
         mouseSensitivity = PSP_MOUSE_SENSITIVITY_DEFAULT;
+    }
+    if (psp_controls_version < PSP_CONTROLS_QUICKSAVE_VERSION)
+    {
+        // The new quick save / load defaults, unless the player has put
+        // something else on those buttons.
+        int *b[] = { &joybfire, &joybstrafe, &joybuse, &joybspeed,
+                     &joybstrafeleft, &joybstraferight, &joybprevweapon,
+                     &joybnextweapon, &joybautomap };
+        boolean left_free = true, right_free = true;
+        int i;
+
+        for (i = 0; i < (int) arrlen(b); ++i)
+        {
+            left_free &= *b[i] != 13;
+            right_free &= *b[i] != 14;
+        }
+        joybquicksave = left_free ? 13 : -1;
+        joybquickload = right_free ? 14 : -1;
+    }
+    if (psp_controls_version < PSP_CONTROLS_UNBIND_VERSION)
+    {
+        if (joybspeed == 11)
+        {
+            joybspeed = -1;
+        }
+        if (joybstrafe == 12)
+        {
+            joybstrafe = -1;
+        }
+    }
+    if (psp_controls_version < PSP_CONTROLS_GAMMA_VERSION)
+    {
+        // Gamma up / down on D-pad up / down unless another control has
+        // them. The level carries over: vanilla's 0-4 (version 8's 0-8,
+        // which doubled it) is Crispy's 9 + 2 * level.
+        extern int usegamma;            // i_video.c
+        extern int psp_gamma;
+        int *b[] = { &joybfire, &joybstrafe, &joybuse, &joybspeed,
+                     &joybstrafeleft, &joybstraferight, &joybprevweapon,
+                     &joybnextweapon, &joybautomap, &joybquicksave,
+                     &joybquickload };
+        boolean up_free = true, down_free = true;
+        int i;
+
+        for (i = 0; i < (int) arrlen(b); ++i)
+        {
+            up_free &= *b[i] != 11;
+            down_free &= *b[i] != 12;
+        }
+        joybgammaup = up_free ? 11 : -1;
+        joybgammadown = down_free ? 12 : -1;
+
+        if (psp_controls_version >= PSP_CONTROLS_GAMMA9_VERSION
+         && usegamma >= 0 && usegamma <= 8)
+        {
+            usegamma /= 2;
+        }
+        if (usegamma >= 0 && usegamma <= 4)
+        {
+            psp_gamma = 9 + 2 * usegamma;   // 9: PSP_GAMMA_OFF
+        }
     }
     psp_controls_version = PSP_CONTROLS_VERSION;
 

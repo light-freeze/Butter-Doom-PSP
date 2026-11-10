@@ -173,6 +173,10 @@ void PSP_SetDefaultJoyButtons(void);
 
 extern int joybmenu;
 extern int joybautomap;
+extern int joybquicksave;
+extern int joybquickload;
+extern int joybgammaup;
+extern int joybgammadown;
 
 extern int joybuseartifact;
 extern int joybinvleft;

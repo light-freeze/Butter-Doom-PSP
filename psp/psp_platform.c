@@ -118,6 +118,11 @@ int sctrlKernelLoadExecVSHWithApitype(int apitype, const char *file,
 #define APITYPE_MS2     0x141   // homebrew on the memory stick
 #define APITYPE_EF2     0x152   // homebrew on a PSP Go's internal storage
 
+const char *PSP_EbootPath(void)
+{
+    return eboot_path[0] != '\0' ? eboot_path : "EBOOT.PBP";
+}
+
 void PSP_RequestRestart(void)
 {
     restart_requested = 1;

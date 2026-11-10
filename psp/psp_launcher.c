@@ -1,8 +1,9 @@
 //
 // DoomPSP game picker. See psp_launcher.h.
 //
-// Four tiles across the screen, one per game, over a darkened backdrop of
-// the selected game's picture. A tile's picture is launcher/<game>.png if
+// Four tiles across the screen, one per game, over the selected game's
+// background (the user's built-in picture, else its tile picture darkened).
+// A tile's picture is launcher/<game>.png if
 // the player has put one there (any size; cropped to fit), otherwise the
 // game's own title screen (TITLEPIC) read from its WAD with the WAD's
 // palette. Text uses Doom's HUD font from the first WAD found, or the debug
@@ -35,6 +36,7 @@
 #include <pspge.h>
 #include <pspkernel.h>
 
+#include "psp_art.h"
 #include "psp_launcher.h"
 #include "psp_mp3music.h"
 
@@ -45,16 +47,18 @@ typedef struct
     const char *title;      // full title
     const char *label;      // under the tile
     const char *music;      // music lump played while highlighted
+    const char *art;        // built-in pictures doom-condensed-<art> (label)
+                            // and doom-bigupper-<art> (title), psp_art.h
     int present;
     char music_path[192];   // its music pack .mp3 (absolute), or ""
 } game_t;
 
 static game_t games[] =
 {
-    { "doom.wad",     "doom",     "DOOM",                               "DOOM",     "D_E1M1" },
-    { "doom2.wad",    "doom2",    "DOOM II: HELL ON EARTH",             "DOOM II",  "D_IN_CIT" },
-    { "tnt.wad",      "tnt",      "FINAL DOOM: TNT: EVILUTION",         "TNT",      "D_RUNNIN" },
-    { "plutonia.wad", "plutonia", "FINAL DOOM: THE PLUTONIA EXPERIMENT", "PLUTONIA", "D_RUNNIN" },
+    { "doom.wad",     "doom",     "DOOM",                               "DOOM",     "D_E1M1",   "doom" },
+    { "doom2.wad",    "doom2",    "DOOM II: HELL ON EARTH",             "DOOM II",  "D_IN_CIT", "doom-ii" },
+    { "tnt.wad",      "tnt",      "FINAL DOOM: TNT: EVILUTION",         "TNT",      "D_RUNNIN", "tnt" },
+    { "plutonia.wad", "plutonia", "FINAL DOOM: THE PLUTONIA EXPERIMENT", "PLUTONIA", "D_RUNNIN", "plutonia" },
 };
 
 #define NUM_GAMES ((int) (sizeof(games) / sizeof(games[0])))
@@ -95,11 +99,24 @@ typedef struct
 
 typedef struct
 {
-    image_t backdrop;       // SCREEN_W x SCREEN_H, darkened
+    image_t backdrop;       // SCREEN_W x SCREEN_H
     image_t tile;           // TILE_W x TILE_H
 } game_art_t;
 
 static game_art_t art[NUM_GAMES];
+
+// The user's built-in backgrounds (psp_art.h), 480x272, one per game in
+// games[] order; without one the backdrop is the tile's picture, darkened.
+static const char *const backdrop_art[NUM_GAMES] =
+{
+    "doom_bg", "doom_2_bg", "tnt_bg", "plutonia_bg",
+};
+
+// The heading and the selected game's title (psp_art.h), at Doom's pixel
+// size, shown at 2x (two screen pixels per Doom pixel, like the 2x text they
+// replace). Each falls back to the HUD font if missing.
+static psp_art_image_t heading_img;
+static psp_art_image_t title_img[NUM_GAMES];
 
 // Doom's HUD font, '!' to '_' (STCFN033-095).
 #define FONT_FIRST  33
@@ -523,6 +540,43 @@ static void Blit(const image_t *img, int x, int y, int num)
     }
 }
 
+// A built-in picture centred on column cx with its top at y, alpha-blended,
+// brightness num/256. Returns 0 (drawing nothing) if it isn't loaded.
+static int BlitArtCentred(const psp_art_image_t *img, int cx, int y, int num)
+{
+    int x0 = cx - img->w / 2, i, j;
+
+    if (img->pix == NULL)
+    {
+        return 0;
+    }
+
+    for (j = 0; j < img->h; ++j)
+    {
+        if (y + j < 0 || y + j >= SCREEN_H)
+        {
+            continue;
+        }
+        for (i = 0; i < img->w; ++i)
+        {
+            pixel32 c = img->pix[j * img->w + i], *d;
+            unsigned int a = c >> 24, r, g, b;
+
+            if (a == 0 || x0 + i < 0 || x0 + i >= SCREEN_W)
+            {
+                continue;
+            }
+            c = Scale(c, num);
+            d = &canvas[(y + j) * BUF_W + x0 + i];
+            r = ((c & 0xFF) * a + (*d & 0xFF) * (255 - a)) / 255;
+            g = (((c >> 8) & 0xFF) * a + ((*d >> 8) & 0xFF) * (255 - a)) / 255;
+            b = (((c >> 16) & 0xFF) * a + ((*d >> 16) & 0xFF) * (255 - a)) / 255;
+            *d = RGB(r, g, b);
+        }
+    }
+    return 1;
+}
+
 static int GlyphWidth(int ch, int scale)
 {
     if (have_font)
@@ -640,18 +694,21 @@ static void DrawTextCentred(int cx, int y, const char *s, int scale, int num)
 // distance fields with one pixel of anti-aliasing.
 //
 
-// Remapper's ICON_PX is 18; the user asked for 20% larger.
-#define ICON_PX         22
+// Remapper's ICON_PX is 18; the user asked for 20% larger (22), then half
+// that (11), then 50% larger again.
+#define ICON_PX         16
 // Between an icon and its text (Remapper: 4 at 18 px, scaled), and between
 // hint groups (written as two or more spaces): 3/4 of the hint's height.
-#define HINT_ICON_GAP   5
-#define HINT_GROUP_GAP  17
-// Hint words (and labels in the rounded buttons): HUD font at 2x, 14 px,
-// centred on the icons' centre row.
-#define HINT_SCALE      2
+#define HINT_ICON_GAP   4
+#define HINT_GROUP_GAP  12
+// Hint words (and labels in the rounded buttons): HUD font at 1.5x
+// (anti-aliased, DrawTextF), 10.5 px, centred on the icons' centre row.
+#define HINT_SCALE      1.5f
 #define HINT_TEXT_DY    (-7 * HINT_SCALE / 2)
 #define COLOR_BADGE     RGB(0x3A, 0x40, 0x4C)
 #define COLOR_CROSS     RGB(0x8C, 0xB8, 0xFF)
+#define COLOR_DPAD_LIT  RGB(0xEC, 0xEE, 0xF2)
+#define COLOR_DPAD_DIM  RGB(0x6A, 0x70, 0x7C)
 
 // Pixel x, y towards colour c by coverage a (0-1).
 static void BlendPixel(int x, int y, pixel32 c, float a)
@@ -751,11 +808,163 @@ static int DrawCrossIcon(int x, int cy, int size)
     return size;
 }
 
+// The rectangle x0-x1, y0-y1 (pixel edges) in colour c, edge pixels by
+// coverage.
+static void RectAA(float x0, float y0, float x1, float y1, pixel32 c)
+{
+    int x, y;
+
+    for (y = (int) floorf(y0); y < (int) ceilf(y1); ++y)
+    {
+        float cy = fminf(y + 1, y1) - fmaxf(y, y0);
+
+        for (x = (int) floorf(x0); x < (int) ceilf(x1); ++x)
+        {
+            BlendPixel(x, y, c, cy * (fminf(x + 1, x1) - fmaxf(x, x0)));
+        }
+    }
+}
+
+// The D-pad with its left and right arms lit (the badge as for Cross).
+// Returns its width.
+static int DrawDpadIcon(int x, int cy, int size)
+{
+    int r = (size + 1) / 2;
+    float cx = x + r, t = size * 0.28f, l = r * 0.72f;
+
+    Capsule(cx, cy, cx, cy, r, COLOR_BADGE);
+    RectAA(cx - t / 2, cy - l, cx + t / 2, cy + l, COLOR_DPAD_DIM);
+    RectAA(cx - l, cy - t / 2, cx - t / 2, cy + t / 2, COLOR_DPAD_LIT);
+    RectAA(cx + t / 2, cy - t / 2, cx + l, cy + t / 2, COLOR_DPAD_LIT);
+    return size;
+}
+
+// A glyph's size and patch offsets: the HUD font's, or the 8x8 debug font's.
+// Returns 0 for a blank (space or missing glyph).
+static int GlyphShape(int ch, int *w, int *h, int *ox, int *oy)
+{
+    if (have_font)
+    {
+        const image_t *g;
+
+        if (ch - FONT_FIRST < 0 || ch - FONT_FIRST >= FONT_COUNT
+         || font[ch - FONT_FIRST].pix == NULL)
+        {
+            return 0;
+        }
+        g = &font[ch - FONT_FIRST];
+        *w = g->w;
+        *h = g->h;
+        *ox = g->ox;
+        *oy = g->oy;
+        return 1;
+    }
+    *w = *h = 8;
+    *ox = *oy = 0;
+    return 1;
+}
+
+// Pixel i, j of a glyph (as DrawText colours it), 0 if transparent.
+static pixel32 GlyphPixel(int ch, int i, int j)
+{
+    if (have_font)
+    {
+        const image_t *g = &font[ch - FONT_FIRST];
+        pixel32 c = g->pix[j * g->w + i];
+
+        if ((c >> 24) != 0 && text_white)
+        {
+            unsigned int v = c & 0xFF;      // the font is red
+
+            c = RGB(v * 0xEC / 255, v * 0xEE / 255, v * 0xF2 / 255);
+        }
+        return (c >> 24) != 0 ? c : 0;
+    }
+    return msx[(unsigned char) ch * 8 + j] & (0x80 >> i)
+         ? RGB(255, 255, 255) : 0;
+}
+
+static int TextWidthF(const char *s, float scale)
+{
+    return Round(TextWidth(s, 1) * scale);
+}
+
+// DrawText at any scale: each screen pixel gets the font pixels it covers,
+// averaged, blended by how much of it they cover. Glyphs start on whole
+// pixels.
+static void DrawTextF(int x, float y, const char *s, float scale, int num)
+{
+    float pen = x;
+
+    for (; *s; ++s)
+    {
+        int ch = *s, w, h, ox, oy, px, py;
+        float gx, gy;
+
+        if (!GlyphShape(ch, &w, &h, &ox, &oy))
+        {
+            pen += GlyphWidth(ch, 1) * scale;
+            continue;
+        }
+        gx = Round(pen) - ox * scale;
+        gy = y - oy * scale;
+
+        for (py = (int) floorf(gy); py < (int) ceilf(gy + h * scale); ++py)
+        {
+            float v0 = (py - gy) / scale, v1 = (py + 1 - gy) / scale;
+
+            for (px = (int) floorf(gx); px < (int) ceilf(gx + w * scale);
+                 ++px)
+            {
+                float u0 = (px - gx) / scale, u1 = (px + 1 - gx) / scale;
+                float r = 0, g = 0, b = 0, cov = 0;
+                int i, j;
+
+                for (j = (int) floorf(v0); j < (int) ceilf(v1); ++j)
+                {
+                    float wy = fminf(v1, j + 1) - fmaxf(v0, j);
+
+                    if (j < 0 || j >= h)
+                    {
+                        continue;
+                    }
+                    for (i = (int) floorf(u0); i < (int) ceilf(u1); ++i)
+                    {
+                        float wt;
+                        pixel32 c;
+
+                        if (i < 0 || i >= w
+                         || (c = GlyphPixel(ch, i, j)) == 0)
+                        {
+                            continue;
+                        }
+                        wt = wy * (fminf(u1, i + 1) - fmaxf(u0, i))
+                           * scale * scale;
+                        r += (c & 0xFF) * wt;
+                        g += ((c >> 8) & 0xFF) * wt;
+                        b += ((c >> 16) & 0xFF) * wt;
+                        cov += wt;
+                    }
+                }
+                if (cov > 0)
+                {
+                    BlendPixel(px, py,
+                               Scale(RGB((int) (r / cov), (int) (g / cov),
+                                         (int) (b / cov)), num),
+                               cov);
+                }
+            }
+        }
+        pen += GlyphWidth(ch, 1) * scale;
+    }
+}
+
 // A named button (HOME, START...) as a rounded label. Returns its width.
 static int DrawPill(const char *label, int x, int cy, int size, int draw)
 {
     int r = size / 2;
-    int w = TextWidth(label, HINT_SCALE) + Round(size * 0.8f);
+    int tw = TextWidthF(label, HINT_SCALE);
+    int w = tw + Round(size * 0.8f);
 
     if (w < size)
     {
@@ -765,8 +974,8 @@ static int DrawPill(const char *label, int x, int cy, int size, int draw)
     {
         Capsule(x + r, cy, x + w - r, cy, r, COLOR_BADGE);
         text_white = 1;
-        DrawTextCentred(x + w / 2, cy + HINT_TEXT_DY, label, HINT_SCALE,
-                        256);
+        DrawTextF(x + (w - tw) / 2, cy + HINT_TEXT_DY, label, HINT_SCALE,
+                  256);
         text_white = 0;
     }
     return w;
@@ -804,6 +1013,10 @@ static int HintsLayout(const char *s, int x, int cy, int num, int draw)
             {
                 x += draw ? DrawCrossIcon(x, cy, ICON_PX) : ICON_PX;
             }
+            else if (strcmp(buf, "LR") == 0)
+            {
+                x += draw ? DrawDpadIcon(x, cy, ICON_PX) : ICON_PX;
+            }
             else
             {
                 x += DrawPill(buf, x, cy, ICON_PX, draw);
@@ -838,9 +1051,9 @@ static int HintsLayout(const char *s, int x, int cy, int num, int draw)
 
             if (draw)
             {
-                DrawText(x, cy + HINT_TEXT_DY, buf, HINT_SCALE, num);
+                DrawTextF(x, cy + HINT_TEXT_DY, buf, HINT_SCALE, num);
             }
-            x += TextWidth(buf, HINT_SCALE);
+            x += TextWidthF(buf, HINT_SCALE);
         }
     }
 
@@ -866,7 +1079,7 @@ static void DrawScreen(int selected, int any)
 {
     int i;
 
-    // Backdrop: the selected game's picture, darkened.
+    // Backdrop: the selected game's background.
     if (selected >= 0 && art[selected].backdrop.pix != NULL)
     {
         for (i = 0; i < SCREEN_H; ++i)
@@ -880,7 +1093,12 @@ static void DrawScreen(int selected, int any)
         FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
     }
 
-    DrawTextCentred(SCREEN_W / 2, 24, "CHOOSE YOUR GAME", 2, 256);
+    // Centred on the row the text used (centre y 31).
+    if (!BlitArtCentred(&heading_img, SCREEN_W / 2, 31 - heading_img.h / 2,
+                        256))
+    {
+        DrawTextCentred(SCREEN_W / 2, 24, "CHOOSE YOUR GAME", 2, 256);
+    }
 
     for (i = 0; i < NUM_GAMES; ++i)
     {
@@ -914,11 +1132,6 @@ static void DrawScreen(int selected, int any)
                                 games[i].label, 1, 256);
             }
         }
-
-        DrawTextCentred(x + TILE_W / 2, TILE_Y + TILE_H + 10,
-                        games[i].label, 1,
-                        !games[i].present ? 90
-                        : i == selected ? 256 : 170);
     }
 
     if (selected >= 0)
@@ -926,8 +1139,13 @@ static void DrawScreen(int selected, int any)
         const char *t = games[selected].title;
         int scale = TextWidth(t, 2) <= SCREEN_W - 20 ? 2 : 1;
 
-        DrawTextCentred(SCREEN_W / 2, 196, t, scale, 256);
-        DrawHints(SCREEN_W / 2, HINT_CY, "{X}START  {HOME}QUIT", 170);
+        // Centred on the row the text used (centre y 203).
+        if (!BlitArtCentred(&title_img[selected], SCREEN_W / 2,
+                            203 - title_img[selected].h / 2, 256))
+        {
+            DrawTextCentred(SCREEN_W / 2, 196, t, scale, 256);
+        }
+        DrawHints(SCREEN_W / 2, HINT_CY, "{LR}SELECT  {X}START", 170);
     }
 
     if (!any)
@@ -936,7 +1154,6 @@ static void DrawScreen(int selected, int any)
                         "NO GAME FOUND. COPY DOOM.WAD, DOOM2.WAD,", 1, 256);
         DrawTextCentred(SCREEN_W / 2, 210,
                         "TNT.WAD OR PLUTONIA.WAD TO PSP/GAME/DOOM/", 1, 256);
-        DrawHints(SCREEN_W / 2, HINT_CY, "{HOME}QUIT", 170);
     }
 
     Show();
@@ -1300,17 +1517,15 @@ static void LoadArt(int i)
         WadClose(&wad);
     }
 
-    if (!have_src)
+    if (have_src)
     {
-        return;
-    }
-
-    art[i].tile.w = TILE_W;
-    art[i].tile.h = TILE_H;
-    art[i].tile.pix = malloc(TILE_W * TILE_H * sizeof(pixel32));
-    if (art[i].tile.pix != NULL)
-    {
-        ResampleCover(&src, art[i].tile.pix, TILE_W, TILE_H, TILE_W);
+        art[i].tile.w = TILE_W;
+        art[i].tile.h = TILE_H;
+        art[i].tile.pix = malloc(TILE_W * TILE_H * sizeof(pixel32));
+        if (art[i].tile.pix != NULL)
+        {
+            ResampleCover(&src, art[i].tile.pix, TILE_W, TILE_H, TILE_W);
+        }
     }
 
     art[i].backdrop.w = SCREEN_W;
@@ -1318,13 +1533,52 @@ static void LoadArt(int i)
     art[i].backdrop.pix = malloc(SCREEN_W * SCREEN_H * sizeof(pixel32));
     if (art[i].backdrop.pix != NULL)
     {
+        psp_art_image_t bg;
         int n;
 
-        ResampleCover(&src, art[i].backdrop.pix, SCREEN_W, SCREEN_H,
-                      SCREEN_W);
-        for (n = 0; n < SCREEN_W * SCREEN_H; ++n)
+        if (PSP_ArtLoad(backdrop_art[i], 1, 1, &bg))
         {
-            art[i].backdrop.pix[n] = Scale(art[i].backdrop.pix[n], 80);
+            // The user's background as drawn: the middle 480x272 if it is
+            // that size or larger (doom_2_bg is 482 wide), else scaled.
+            if (bg.w >= SCREEN_W && bg.h >= SCREEN_H)
+            {
+                int x0 = (bg.w - SCREEN_W) / 2, y0 = (bg.h - SCREEN_H) / 2;
+
+                for (n = 0; n < SCREEN_H; ++n)
+                {
+                    memcpy(art[i].backdrop.pix + n * SCREEN_W,
+                           bg.pix + (y0 + n) * bg.w + x0,
+                           SCREEN_W * sizeof(pixel32));
+                }
+            }
+            else
+            {
+                image_t im;
+
+                memset(&im, 0, sizeof(im));
+                im.w = bg.w;
+                im.h = bg.h;
+                im.aspect = (float) bg.w / bg.h;
+                im.pix = bg.pix;
+                ResampleCover(&im, art[i].backdrop.pix, SCREEN_W, SCREEN_H,
+                              SCREEN_W);
+            }
+            PSP_ArtFree(&bg);
+        }
+        else if (have_src)
+        {
+            // The tile's picture, darkened.
+            ResampleCover(&src, art[i].backdrop.pix, SCREEN_W, SCREEN_H,
+                          SCREEN_W);
+            for (n = 0; n < SCREEN_W * SCREEN_H; ++n)
+            {
+                art[i].backdrop.pix[n] = Scale(art[i].backdrop.pix[n], 80);
+            }
+        }
+        else
+        {
+            free(art[i].backdrop.pix);
+            art[i].backdrop.pix = NULL;
         }
     }
 
@@ -1340,7 +1594,9 @@ static void FreeArt(void)
         free(art[i].tile.pix);
         free(art[i].backdrop.pix);
         art[i].tile.pix = art[i].backdrop.pix = NULL;
+        PSP_ArtFree(&title_img[i]);
     }
+    PSP_ArtFree(&heading_img);
     for (i = 0; i < FONT_COUNT; ++i)
     {
         free(font[i].pix);
@@ -1413,8 +1669,13 @@ const char *PSP_ChooseGame(void)
 
     for (i = 0; i < NUM_GAMES; ++i)
     {
+        char name[48];
+
         LoadArt(i);
+        snprintf(name, sizeof(name), "doom-bigupper-%s", games[i].art);
+        PSP_ArtLoad(name, 2, 1, &title_img[i]);
     }
+    PSP_ArtLoad("doom-square-choose-game", 2, 1, &heading_img);
 
     i = ReadLastGame();
     if (i >= 0 && games[i].present)

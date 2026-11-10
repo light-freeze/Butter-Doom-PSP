@@ -35,8 +35,8 @@
 
 #define HU_MSGX		0
 #ifdef __PSP__
-// 4 px lower than vanilla (user's choice).
-#define HU_MSGY		4
+// 2 px lower than vanilla (user's choice).
+#define HU_MSGY		2
 #else
 #define HU_MSGY		0
 #endif

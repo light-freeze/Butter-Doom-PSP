@@ -19,6 +19,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#ifdef __PSP__
+#include <math.h>
+#endif
 
 #include "SDL.h"
 #include "SDL_opengl.h"
@@ -933,12 +936,67 @@ void I_ReadScreen (pixel_t* scr)
 }
 
 
+#ifdef __PSP__
+// Crispy Doom's gamma levels, built as its I_SetGammaTable does
+// (reference/crispy-doom/src/i_video.c): 0-8 darker, a power curve with
+// these exponents; 9-17 vanilla's five tables at the odd levels (9 = OFF)
+// and the average of each pair between them.
+int psp_gamma = PSP_GAMMA_OFF;
+
+static const float psp_gammalevels[9] =
+{
+    0.50f, 0.55f, 0.60f, 0.65f, 0.70f, 0.75f, 0.80f, 0.85f, 0.90f,
+};
+
+static byte psp_gamma2table[PSP_GAMMA_LEVELS][256];
+static boolean psp_gamma2table_ready;
+
+static const byte *PSP_GammaTable(int level)
+{
+    int i, j, k;
+
+    if (!psp_gamma2table_ready)
+    {
+        for (i = 0; i < 9; ++i)
+        {
+            for (j = 0; j < 256; ++j)
+            {
+                psp_gamma2table[i][j] = (byte) (pow(j / 255.0,
+                    1.0 / psp_gammalevels[i]) * 255.0 + 0.5);
+            }
+        }
+        for (i = 9, k = 0; k < 5; i += 2, ++k)
+        {
+            memcpy(psp_gamma2table[i], gammatable[k], 256);
+        }
+        for (i = 10, k = 0; k < 4; i += 2, ++k)
+        {
+            for (j = 0; j < 256; ++j)
+            {
+                psp_gamma2table[i][j] =
+                    (gammatable[k][j] + gammatable[k + 1][j]) / 2;
+            }
+        }
+        psp_gamma2table_ready = true;
+    }
+
+    level = level < 0 ? 0 : level >= PSP_GAMMA_LEVELS
+                          ? PSP_GAMMA_LEVELS - 1 : level;
+    return psp_gamma2table[level];
+}
+#endif
+
 //
 // I_SetPalette
 //
 void I_SetPalette (byte *doompalette)
 {
     int i;
+#ifdef __PSP__
+    const byte *gamma = PSP_GammaTable(psp_gamma);
+#else
+    const byte *gamma = gammatable[usegamma];
+#endif
 
     for (i=0; i<256; ++i)
     {
@@ -946,9 +1004,9 @@ void I_SetPalette (byte *doompalette)
         // controller only supports 6 bits of accuracy.
 
         palette[i].a = 0xFFU;
-        palette[i].r = gammatable[usegamma][*doompalette++] & ~3;
-        palette[i].g = gammatable[usegamma][*doompalette++] & ~3;
-        palette[i].b = gammatable[usegamma][*doompalette++] & ~3;
+        palette[i].r = gamma[*doompalette++] & ~3;
+        palette[i].g = gamma[*doompalette++] & ~3;
+        palette[i].b = gamma[*doompalette++] & ~3;
     }
 
     palette_to_set = true;
@@ -1729,6 +1787,7 @@ void I_BindVideoVariables(void)
 {
 #ifdef __PSP__
     M_BindIntVariable("psp_native_video",          &psp_native_video);
+    M_BindIntVariable("psp_gamma",                 &psp_gamma);
     M_BindIntVariable("psp_uncapped_fps",          &psp_uncapped_fps);
     M_BindIntVariable("psp_widescreen",            &psp_widescreen);
     M_BindIntVariable("psp_render_vram",           &psp_render_vram);

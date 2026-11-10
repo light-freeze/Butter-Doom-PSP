@@ -830,6 +830,13 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_controls_version),
 
     //!
+    // Gamma correction level, Crispy Doom's 18 steps: 0-8 darker, 9 off,
+    // 10-17 brighter (0.5 to 4). Replaces usegamma on the PSP.
+    //
+
+    CONFIG_VARIABLE_INT(psp_gamma),
+
+    //!
     // Analog nub dead zone, percent of full deflection (default 20; slider on
     // Options > Controls, 0-40).
     // The joystick_*_dead_zone values don't apply to the nub.
@@ -1588,6 +1595,25 @@ static default_t extra_defaults_list[] =
     //
 
     CONFIG_VARIABLE_INT(joyb_toggle_automap),
+
+    //!
+    // Joystick virtual button for quick save.
+    //
+
+    CONFIG_VARIABLE_INT(joyb_quicksave),
+
+    //!
+    // Joystick virtual button for quick load.
+    //
+
+    CONFIG_VARIABLE_INT(joyb_quickload),
+
+    //!
+    // Joystick virtual buttons that raise / lower the gamma correction.
+    //
+
+    CONFIG_VARIABLE_INT(joyb_gamma_up),
+    CONFIG_VARIABLE_INT(joyb_gamma_down),
 
     //!
     // Joystick virtual button that cycles to the previous weapon.

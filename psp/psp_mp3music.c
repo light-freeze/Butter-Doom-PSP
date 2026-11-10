@@ -299,21 +299,11 @@ static int EnsureChannel(int samples, int rate, int count)
     ch_rate = rate;
     ch_count = count;
     output_error_logged = 0;
-
-    printf("MP3 music: %s channel %d reserved (%d samples, %d Hz, %d ch)\n",
-           ch_type == CH_SRC ? "SRC" : "normal", ch_id, samples, rate,
-           count);
     return 1;
 }
 
 static void CloseStream(const char *reason)
 {
-    if (handle >= 0 || fd >= 0)
-    {
-        printf("MP3 music: %s %s after %u frames decoded, %u played\n",
-               cur_path, reason, frames_decoded, frames_played);
-    }
-
     playing = 0;
 
     if (handle >= 0)
@@ -435,12 +425,6 @@ static int OpenStreamAt(const char *path, int loop, unsigned int from_frame,
     mp3_rate = sceMp3GetSamplingRate(handle);
     mp3_channels = sceMp3GetMp3ChannelNum(handle);
     playing = 1;
-
-    printf("MP3 music: playing %s (%d Hz, %d ch, %d kbps, data %d-%d, %s, "
-           "volume %d/%d)\n", path, mp3_rate, mp3_channels,
-           (int) sceMp3GetBitRate(handle), start, end,
-           loop ? "looping" : "once", volume, PSP_AUDIO_VOLUME_MAX);
-
     return 1;
 }
 

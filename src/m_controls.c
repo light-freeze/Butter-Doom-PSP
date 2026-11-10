@@ -203,9 +203,9 @@ int key_menu_screenshot = 0;
 // (up/down) and turns (left/right). Rebind in Options > Controls.
 
 int joybfire = 0;           // Cross
-int joybstrafe = 12;        // D-pad down (hold: stick strafes)
+int joybstrafe = -1;        // unbound (hold: stick strafes)
 int joybuse = 3;            // Triangle
-int joybspeed = 11;         // D-pad up (hold: run)
+int joybspeed = -1;         // unbound (hold: run, or walk with always run)
 
 int joybstrafeleft = 9;     // L
 int joybstraferight = 10;   // R
@@ -217,6 +217,11 @@ int joybnextweapon = 1;     // Circle
 
 int joybmenu = 6;           // Start
 int joybautomap = 4;        // Select
+
+int joybquicksave = 13;     // D-pad left
+int joybquickload = 14;     // D-pad right
+int joybgammaup = 11;       // D-pad up
+int joybgammadown = 12;     // D-pad down
 
 void PSP_SetDefaultJoyButtons(void)
 {
@@ -236,15 +241,19 @@ void PSP_SetDefaultJoyButtons(void)
     psp_edge_ramp = 30;
     psp_smooth_turn = 1;
     joybfire = 0;
-    joybstrafe = 12;
+    joybstrafe = -1;
     joybuse = 3;
-    joybspeed = 11;
+    joybspeed = -1;
     joybstrafeleft = 9;
     joybstraferight = 10;
     joybprevweapon = 2;
     joybnextweapon = 1;
     joybmenu = 6;
     joybautomap = 4;
+    joybquicksave = 13;
+    joybquickload = 14;
+    joybgammaup = 11;
+    joybgammadown = 12;
 }
 
 #else
@@ -264,6 +273,11 @@ int joybnextweapon = -1;
 
 int joybmenu = -1;
 int joybautomap = -1;
+
+int joybquicksave = -1;
+int joybquickload = -1;
+int joybgammaup = -1;
+int joybgammadown = -1;
 
 #endif
 
@@ -309,6 +323,10 @@ void M_BindBaseControls(void)
 
     M_BindIntVariable("joyb_menu_activate", &joybmenu);
     M_BindIntVariable("joyb_toggle_automap", &joybautomap);
+    M_BindIntVariable("joyb_quicksave",     &joybquicksave);
+    M_BindIntVariable("joyb_quickload",     &joybquickload);
+    M_BindIntVariable("joyb_gamma_up",      &joybgammaup);
+    M_BindIntVariable("joyb_gamma_down",    &joybgammadown);
 
     // Extra controls that are not in the Vanilla versions:
 

@@ -135,8 +135,6 @@ extern int psp_edge_ramp;
 // 0 = once per tic as vanilla.
 #define PSP_SMOOTH_TURN_DEFAULT      1
 extern int psp_smooth_turn;
-// Last raw nub reading, 0-255 each, centre 128 (Controls page readout).
-void I_PSPNubRaw(int *x, int *y);
 // Reads the nub now and gives the turn axis (-32767..32767, inverted as
 // configured). False if the turn axis isn't the nub's x axis; with value
 // NULL only checks that.

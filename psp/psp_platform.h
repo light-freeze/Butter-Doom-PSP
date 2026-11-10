@@ -14,6 +14,10 @@
 // into that folder.
 void PSP_Init(int argc, char **argv);
 
+// The EBOOT's own path ("ms0:/PSP/GAME/DOOM/EBOOT.PBP"), or "EBOOT.PBP"
+// (in the current folder) if argv[0] didn't give one.
+const char *PSP_EbootPath(void);
+
 // Makes I_Quit start the EBOOT again (back to the game picker) instead of
 // returning to the XMB. Falls back to the XMB if that fails.
 void PSP_RequestRestart(void);

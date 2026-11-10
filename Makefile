@@ -51,6 +51,21 @@ PSP_EBOOT_TITLE = Butter Doom
 EBOOT_ART = ../assets/images
 PSP_EBOOT_ICON = $(or $(wildcard $(EBOOT_ART)/ICON0.png),NULL)
 PSP_EBOOT_PIC1 = $(or $(wildcard $(EBOOT_ART)/PIC1.png),$(wildcard $(EBOOT_ART)/ICON1.png),NULL)
+
+# Pictures packed into the EBOOT's DATA.PSAR (psp_art.h), read at run time:
+# the Controls entry and page title, the game picker's heading, titles and
+# backgrounds. Missing
+# ones fall back to text (or the game's title screen).
+ART_NAMES = doom-bigupper-controls doom-bigupper-controls_caps \
+            doom-square-choose-game \
+            doom-bigupper-doom doom-bigupper-doom-ii \
+            doom-bigupper-tnt doom-bigupper-plutonia \
+            doom_bg doom_2_bg tnt_bg plutonia_bg
+ART_FILES = $(wildcard $(addprefix $(EBOOT_ART)/,$(addsuffix .png,$(ART_NAMES))))
+OBJS += psp/psp_art.o
+PSP_EBOOT_PSAR = art.psar
+EXTRA_CLEAN = art.psar
+
 PSP_FW_VERSION = 660
 BUILD_PRX = 1
 
@@ -58,8 +73,11 @@ PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak
 
 # Repack when the art changes; remake PARAM.SFO when the title changes.
-EBOOT.PBP: $(filter-out NULL,$(PSP_EBOOT_ICON) $(PSP_EBOOT_PIC1))
+EBOOT.PBP: $(filter-out NULL,$(PSP_EBOOT_ICON) $(PSP_EBOOT_PIC1)) art.psar
 PARAM.SFO: Makefile
+
+art.psar: psp/gen_art.sh Makefile $(ART_FILES)
+	sh psp/gen_art.sh $(EBOOT_ART) $@ $(ART_NAMES)
 
 # Rebuild everything when a header changes.
 $(OBJS): $(wildcard psp/*.h src/*.h src/doom/*.h textscreen/*.h opl/*.h pcsound/*.h)

@@ -85,6 +85,14 @@ extern boolean screenvisible;
 extern int vanilla_keyboard_mapping;
 extern boolean screensaver_mode;
 extern int usegamma;
+#ifdef __PSP__
+// Crispy Doom's gamma levels (its crispy->gamma, i_video.c
+// I_SetGammaTable): 0-8 darker (-4 to -0.8), 9 OFF, then 0.5, 1 ... 4.
+// psp_gamma replaces usegamma (kept in the config for vanilla's sake).
+#define PSP_GAMMA_LEVELS 18
+#define PSP_GAMMA_OFF    9
+extern int psp_gamma;
+#endif
 
 #ifdef __PSP__
 extern int psp_uncapped_fps;
