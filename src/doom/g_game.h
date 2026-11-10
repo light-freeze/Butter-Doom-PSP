@@ -92,6 +92,10 @@ extern boolean sendpause;
 // when the menu closed (Cross/Circle dismissing it), so that press doesn't
 // also fire or switch weapons. Set by D_ProcessEvents.
 extern int psp_suppressed_buttons;
+
+// The stick turn curve (two-stage: precision zone and speed from the
+// Controls page): deflection 0..1 to speed 0..1. The automap pans with it.
+float G_PSPStickCurve(float m);
 #endif
 
 

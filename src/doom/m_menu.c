@@ -79,6 +79,7 @@ static boolean psp_no_screensize;
 
 // The Options entry and the Controls page title (M_Init), or NULL.
 #include "psp_art.h"
+#include "am_map.h"
 static patch_t *psp_controls_patch;
 static patch_t *psp_controls_title_patch;
 #endif
@@ -1557,6 +1558,7 @@ typedef struct
 {
     const char *label;
     int *binding;
+    int automap;    // an automap control: may share a button with the rest
 } psp_control_t;
 
 static psp_control_t psp_control_list[] =
@@ -1574,6 +1576,12 @@ static psp_control_t psp_control_list[] =
     { "QUICK LOAD",     &joybquickload },
     { "GAMMA UP",       &joybgammaup },
     { "GAMMA DOWN",     &joybgammadown },
+    { "MAP ZOOM IN",    &joybmapzoomin,    1 },
+    { "MAP ZOOM OUT",   &joybmapzoomout,   1 },
+    { "MAP MARK",       &joybmapmark,      1 },
+    { "MAP CLEAR MARKS", &joybmapclearmark, 1 },
+    { "MAP FOLLOW",     &joybmapfollow,    1 },
+    { "MAP FULL/ZOOM",  &joybmapmaxzoom,   1 },
 };
 
 #define NUM_PSP_CONTROLS ((int) arrlen(psp_control_list))
@@ -1627,6 +1635,11 @@ enum
 // defaults".
 static menuitem_t PSPControlsMenu[] =
 {
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
@@ -1805,10 +1818,13 @@ static void M_PSPBind(int button)
 {
     int i;
 
-    // A button does one thing: take it away from any other control.
+    // A button does one thing: take it away from any other control of the
+    // same kind (automap controls may share buttons with game controls).
     for (i = 0; i < NUM_PSP_CONTROLS; ++i)
     {
-        if (*psp_control_list[i].binding == button)
+        if (*psp_control_list[i].binding == button
+         && psp_control_list[i].automap
+            == psp_control_list[psp_bind_row].automap)
         {
             *psp_control_list[i].binding = -1;
         }
@@ -2674,20 +2690,23 @@ boolean M_Responder (event_t* ev)
 #ifdef __PSP__
         // Quick save / load buttons act as F6 / F9; the gamma buttons step
         // it up or down (all outside the menu).
-        else if (!menuactive && JOY_BUTTON_PRESSED(joybquicksave))
+        // Not on a button the automap is using (AM_PSPJoyMask).
+#define PSP_FREE_PRESSED(b) (!menuactive && JOY_BUTTON_PRESSED(b) \
+                             && !(AM_PSPJoyMask() & (1u << (b))))
+        else if (PSP_FREE_PRESSED(joybquicksave))
         {
             key = key_menu_qsave;
         }
-        else if (!menuactive && JOY_BUTTON_PRESSED(joybquickload))
+        else if (PSP_FREE_PRESSED(joybquickload))
         {
             key = key_menu_qload;
         }
-        else if (!menuactive && JOY_BUTTON_PRESSED(joybgammaup))
+        else if (PSP_FREE_PRESSED(joybgammaup))
         {
             M_PSPStepGamma(1);
             return true;
         }
-        else if (!menuactive && JOY_BUTTON_PRESSED(joybgammadown))
+        else if (PSP_FREE_PRESSED(joybgammadown))
         {
             M_PSPStepGamma(-1);
             return true;

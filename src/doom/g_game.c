@@ -393,6 +393,11 @@ static float G_PSPTurnCurve(float m)
     return s + b * u + (1.0f - s - b) * u * u * u;
 }
 
+float G_PSPStickCurve(float m)
+{
+    return G_PSPTurnCurve(m < 0.0f ? 0.0f : m > 1.0f ? 1.0f : m);
+}
+
 static void G_PSPEdgeReset(void)
 {
     psp_edge_active = false;
@@ -480,7 +485,7 @@ void G_PSPFrameTurn(void)
     // No turning now (the game would drop it, or the stick strafes);
     // anything pending still goes out with the next ticcmd.
     if (paused || menuactive || player->mo->reactiontime > 0
-     || G_PSPStrafeHeld() || !I_PSPNubTurn(&axis))
+     || G_PSPStrafeHeld() || AM_PSPPanning() || !I_PSPNubTurn(&axis))
     {
         G_PSPEdgeReset();
         return;

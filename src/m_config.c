@@ -1616,6 +1616,18 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(joyb_gamma_down),
 
     //!
+    // Joystick virtual buttons for the automap (only while it is shown):
+    // zoom in / out (held), mark, clear marks, follow mode, full map.
+    //
+
+    CONFIG_VARIABLE_INT(joyb_map_zoomin),
+    CONFIG_VARIABLE_INT(joyb_map_zoomout),
+    CONFIG_VARIABLE_INT(joyb_map_mark),
+    CONFIG_VARIABLE_INT(joyb_map_clearmark),
+    CONFIG_VARIABLE_INT(joyb_map_follow),
+    CONFIG_VARIABLE_INT(joyb_map_maxzoom),
+
+    //!
     // Joystick virtual button that cycles to the previous weapon.
     //
 

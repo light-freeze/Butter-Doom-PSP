@@ -223,6 +223,15 @@ int joybquickload = 14;     // D-pad right
 int joybgammaup = 11;       // D-pad up
 int joybgammadown = 12;     // D-pad down
 
+// Automap controls (only while the map is up; they may share buttons with
+// the controls above, which don't see those buttons then).
+int joybmapzoomin = 1;      // Circle
+int joybmapzoomout = 2;     // Square
+int joybmapmark = 0;        // Cross
+int joybmapclearmark = 14;  // D-pad right
+int joybmapfollow = 13;     // D-pad left
+int joybmapmaxzoom = 11;    // D-pad up
+
 void PSP_SetDefaultJoyButtons(void)
 {
     extern int psp_always_run;
@@ -254,6 +263,12 @@ void PSP_SetDefaultJoyButtons(void)
     joybquickload = 14;
     joybgammaup = 11;
     joybgammadown = 12;
+    joybmapzoomin = 1;
+    joybmapzoomout = 2;
+    joybmapmark = 0;
+    joybmapclearmark = 14;
+    joybmapfollow = 13;
+    joybmapmaxzoom = 11;
 }
 
 #else
@@ -278,6 +293,13 @@ int joybquicksave = -1;
 int joybquickload = -1;
 int joybgammaup = -1;
 int joybgammadown = -1;
+
+int joybmapzoomin = -1;
+int joybmapzoomout = -1;
+int joybmapmark = -1;
+int joybmapclearmark = -1;
+int joybmapfollow = -1;
+int joybmapmaxzoom = -1;
 
 #endif
 
@@ -327,6 +349,12 @@ void M_BindBaseControls(void)
     M_BindIntVariable("joyb_quickload",     &joybquickload);
     M_BindIntVariable("joyb_gamma_up",      &joybgammaup);
     M_BindIntVariable("joyb_gamma_down",    &joybgammadown);
+    M_BindIntVariable("joyb_map_zoomin",    &joybmapzoomin);
+    M_BindIntVariable("joyb_map_zoomout",   &joybmapzoomout);
+    M_BindIntVariable("joyb_map_mark",      &joybmapmark);
+    M_BindIntVariable("joyb_map_clearmark", &joybmapclearmark);
+    M_BindIntVariable("joyb_map_follow",    &joybmapfollow);
+    M_BindIntVariable("joyb_map_maxzoom",   &joybmapmaxzoom);
 
     // Extra controls that are not in the Vanilla versions:
 

@@ -586,6 +586,39 @@ void AM_maxOutWindowScale(void)
 }
 
 
+#ifdef __PSP__
+#include <math.h>
+#include <string.h>
+#include "g_game.h"
+
+static unsigned int AM_PSPBit(int button)
+{
+    return button >= 0 && button < 32 ? 1u << button : 0;
+}
+
+unsigned int AM_PSPJoyMask(void)
+{
+    if (!automapactive)
+    {
+        return 0;
+    }
+    return AM_PSPBit(joybmapzoomin) | AM_PSPBit(joybmapzoomout)
+         | AM_PSPBit(joybmapmark) | AM_PSPBit(joybmapclearmark)
+         | AM_PSPBit(joybmapfollow) | AM_PSPBit(joybmapmaxzoom);
+}
+
+// Zooming from the zoom buttons (held), so their release stops only that.
+static boolean am_psp_joy_zoom;
+
+// Panning from the stick (follow mode off), likewise.
+static boolean am_psp_joy_pan;
+
+boolean AM_PSPPanning(void)
+{
+    return automapactive && !followplayer;
+}
+#endif
+
 //
 // Handle events (user inputs) in automap mode
 //
@@ -618,6 +651,22 @@ AM_Responder
         }
         else
         {
+#ifdef __PSP__
+            // Automap buttons still held don't act in the game (Circle
+            // would change weapon) until released.
+            psp_suppressed_buttons |= ev->data1 & AM_PSPJoyMask();
+            if (am_psp_joy_zoom)
+            {
+                mtof_zoommul = FRACUNIT;
+                ftom_zoommul = FRACUNIT;
+                am_psp_joy_zoom = false;
+            }
+            if (am_psp_joy_pan)
+            {
+                m_paninc.x = m_paninc.y = 0;
+                am_psp_joy_pan = false;
+            }
+#endif
             bigstate = 0;
             viewactive = true;
             AM_Stop ();
@@ -625,6 +674,78 @@ AM_Responder
 
         return true;
     }
+
+#ifdef __PSP__
+    // The automap buttons, as the keys they stand for; then the event goes
+    // on to the game without them, so the controls sharing those buttons
+    // don't act while the map is up.
+    if (automapactive && ev->type == ev_joystick)
+    {
+        unsigned int mask = AM_PSPJoyMask();
+        boolean in = (ev->data1 & AM_PSPBit(joybmapzoomin)) != 0;
+        boolean out = (ev->data1 & AM_PSPBit(joybmapzoomout)) != 0;
+        static const int *const actions[][2] =
+        {
+            { &joybmapmark,      &key_map_mark },
+            { &joybmapclearmark, &key_map_clearmark },
+            { &joybmapfollow,    &key_map_follow },
+            { &joybmapmaxzoom,   &key_map_maxzoom },
+        };
+        unsigned int i;
+
+        // With follow mode off the stick moves the map instead of the
+        // player, as the arrow keys do: the mark goes at the centre.
+        // Through the turn's two-stage curve, applied to the deflection as
+        // a whole so diagonals pan as fast as straight lines; full
+        // deflection pans at the keys' speed (user: twice was too fast).
+        if (!followplayer)
+        {
+            float x = ev->data2 / 32767.0f, y = -ev->data3 / 32767.0f;
+            float m = sqrtf(x * x + y * y);
+            float k = m > 0.0f ? G_PSPStickCurve(m) / m : 0.0f;
+
+            m_paninc.x = FixedMul(FTOM(F_PANINC), (fixed_t) (x * k * FRACUNIT));
+            m_paninc.y = FixedMul(FTOM(F_PANINC), (fixed_t) (y * k * FRACUNIT));
+            am_psp_joy_pan = m_paninc.x != 0 || m_paninc.y != 0;
+            ev->data2 = ev->data3 = ev->data4 = 0;
+        }
+        else if (am_psp_joy_pan)
+        {
+            m_paninc.x = m_paninc.y = 0;
+            am_psp_joy_pan = false;
+        }
+
+        if (in != out)
+        {
+            mtof_zoommul = in ? M_ZOOMIN : M_ZOOMOUT;
+            ftom_zoommul = in ? M_ZOOMOUT : M_ZOOMIN;
+            am_psp_joy_zoom = true;
+        }
+        else if (am_psp_joy_zoom)
+        {
+            mtof_zoommul = FRACUNIT;
+            ftom_zoommul = FRACUNIT;
+            am_psp_joy_zoom = false;
+        }
+
+        for (i = 0; i < arrlen(actions); ++i)
+        {
+            if (ev->data7 & AM_PSPBit(*actions[i][0]))
+            {
+                event_t key_ev;
+
+                memset(&key_ev, 0, sizeof(key_ev));
+                key_ev.type = ev_keydown;
+                key_ev.data1 = *actions[i][1];
+                AM_Responder(&key_ev);
+            }
+        }
+
+        ev->data1 &= ~mask;
+        ev->data7 &= ~mask;
+        return false;
+    }
+#endif
 
     if (!automapactive)
     {

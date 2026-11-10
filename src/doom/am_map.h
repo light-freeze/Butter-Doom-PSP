@@ -30,6 +30,14 @@
 
 // Called by main loop.
 boolean AM_Responder (event_t* ev);
+#ifdef __PSP__
+// The buttons bound to automap controls while the automap is up, else 0:
+// other controls on those buttons are blocked meanwhile.
+unsigned int AM_PSPJoyMask(void);
+// True while the automap is up with follow mode off: the stick pans the
+// map, and the player doesn't move or turn.
+boolean AM_PSPPanning(void);
+#endif
 
 // Called by main loop.
 void AM_Ticker (void);

@@ -177,6 +177,12 @@ extern int joybquicksave;
 extern int joybquickload;
 extern int joybgammaup;
 extern int joybgammadown;
+extern int joybmapzoomin;
+extern int joybmapzoomout;
+extern int joybmapmark;
+extern int joybmapclearmark;
+extern int joybmapfollow;
+extern int joybmapmaxzoom;
 
 extern int joybuseartifact;
 extern int joybinvleft;
