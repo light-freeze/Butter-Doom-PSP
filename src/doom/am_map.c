@@ -1456,10 +1456,10 @@ AM_drawThings
 #ifdef __PSP__
 #include "i_swap.h"
 
-// Map marks at 1.5x (user's request): each screen pixel takes the patch pixel
-// at 2/3 of its offset (nearest), clipped to the map window.
-#define AM_PSP_MARK_NUM 3
-#define AM_PSP_MARK_DEN 2
+// Map marks at 2x (user's choice; 1.5x looked uneven): each screen pixel
+// takes the patch pixel at half its offset, clipped to the map window.
+#define AM_PSP_MARK_NUM 2
+#define AM_PSP_MARK_DEN 1
 
 static void AM_PSPDrawMark(int x, int y, patch_t *patch)
 {
