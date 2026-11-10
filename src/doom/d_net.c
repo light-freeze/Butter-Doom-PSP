@@ -35,7 +35,6 @@
 #include "deh_main.h"
 
 #include "d_loop.h"
-#include "psp_perf.h" // PERF-LOG
 
 ticcmd_t *netcmds;
 
@@ -89,9 +88,7 @@ static void RunTic(ticcmd_t *cmds, boolean *ingame)
     if (advancedemo)
         D_DoAdvanceDemo ();
 
-    PERF_BEGIN(PERF_TIC); // PERF-LOG
     G_Ticker ();
-    PERF_END(PERF_TIC); // PERF-LOG
 }
 
 static loop_interface_t doom_loop_interface = {

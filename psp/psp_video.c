@@ -27,7 +27,6 @@
 #include <pspkernel.h>
 
 #include "psp_video.h"
-#include "psp_perf.h"   // PERF-LOG
 
 #define FRAME_W     320
 #define FRAME_H     200
@@ -310,9 +309,7 @@ static void CompletePending(void)
         return;
     }
 
-    PERF_BEGIN(PERF_GPUWAIT); // PERF-LOG
     sceKernelWaitSema(sema_swapped, 1, NULL);
-    PERF_END(PERF_GPUWAIT); // PERF-LOG
     gpu_pending = 0;
 }
 
@@ -568,7 +565,6 @@ static void PresentFrame(void (*overlay)(void))
     // for the GPU now.
     CompletePending();
 
-    PERF_BEGIN(PERF_BLIT); // PERF-LOG
 
     // This list's own copy of the palette.
     memcpy(clut_gpu[list_index], clut, sizeof(clut));
@@ -587,8 +583,6 @@ static void PresentFrame(void (*overlay)(void))
         }
     }
 
-    PERF_END(PERF_BLIT); // PERF-LOG
-    PERF_BEGIN(PERF_PRESENT); // PERF-LOG
 
     // Swaps take effect at the next vertical blank. If the last one hasn't
     // happened yet, the buffer we're about to draw into is still on screen.
@@ -597,8 +591,6 @@ static void PresentFrame(void (*overlay)(void))
         sceDisplayWaitVblankStart();
     }
 
-    PERF_END(PERF_PRESENT); // PERF-LOG
-    PERF_BEGIN(PERF_COPY); // PERF-LOG
 
     CheckState();
     ++frame_count;
@@ -712,7 +704,6 @@ static void PresentFrame(void (*overlay)(void))
 
     sceGuFinish();
 
-    PERF_END(PERF_COPY); // PERF-LOG
 
     // No wait here: the GPU draws while Doom goes on, and the swap thread
     // shows the frame when it is done. The next list is built in the other
@@ -744,13 +735,10 @@ static void PresentFrame(void (*overlay)(void))
     }
     else
     {
-        PERF_BEGIN(PERF_GPUWAIT); // PERF-LOG
         sceGuSync(GU_SYNC_FINISH, GU_SYNC_WAIT);
-        PERF_END(PERF_GPUWAIT); // PERF-LOG
         FinishFrame();
     }
 
-    PERF_FRAME(); // PERF-LOG
 }
 
 void PSPVideo_Shutdown(void)

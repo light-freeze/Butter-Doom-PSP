@@ -28,6 +28,14 @@
 
 #include "doomstat.h"
 
+#ifdef __PSP__
+#include "r_interp.h"
+
+// Smooth turning (g_game.c G_PSPSmoothTurnView).
+int psp_turn_applied;
+int psp_turn_applied_tic = -1;
+#endif
+
 
 
 // Index of the special effects (INVUL inverse) map.
@@ -145,6 +153,13 @@ void P_MovePlayer (player_t* player)
     cmd = &player->cmd;
 	
     player->mo->angle += (cmd->angleturn<<FRACBITS);
+#ifdef __PSP__
+    if (player == &players[consoleplayer])
+    {
+        psp_turn_applied = cmd->angleturn * FRACUNIT;
+        psp_turn_applied_tic = gametic;
+    }
+#endif
 
     // Do not let the player control movement
     //  if not onground.

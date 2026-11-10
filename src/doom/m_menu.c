@@ -546,14 +546,46 @@ void M_ReadSaveStrings(void)
 }
 
 
+#ifdef __PSP__
+// Slot of the game being played: set when a save is loaded or saved, cleared
+// by a new game; not kept in the config, so it starts empty on every launch.
+// The save and load lists open on it, and its name is shown above them.
+static int psp_loaded_slot = -1;
+
+static void M_PSPSelectLoadedSlot(menu_t *menu)
+{
+    if (psp_loaded_slot >= 0 && psp_loaded_slot < load_end)
+    {
+        menu->lastOn = psp_loaded_slot;
+    }
+}
+
+// "LOADED: <name>" centred between the top of the screen (HUD messages,
+// y 4-11) and the M_LOADG / M_SAVEG title (y 28).
+static void M_PSPDrawLoadedName(void)
+{
+    char line[SAVESTRINGSIZE + 16];
+
+    if (psp_loaded_slot < 0 || psp_loaded_slot >= load_end
+     || !LoadMenu[psp_loaded_slot].status)
+    {
+        return;
+    }
+
+    M_snprintf(line, sizeof(line), "LOADED: %s",
+               savegamestrings[psp_loaded_slot]);
+    M_WriteText(SCREENWIDTH / 2 - M_StringWidth(line) / 2, 16, line);
+}
+#endif
+
 //
 // M_LoadGame & Cie.
 //
 void M_DrawLoad(void)
 {
     int             i;
-	
-    V_DrawPatchDirect(72, 28, 
+
+    V_DrawPatchDirect(72, 28,
                       W_CacheLumpName(DEH_String("M_LOADG"), PU_CACHE));
 
     for (i = 0;i < load_end; i++)
@@ -561,6 +593,9 @@ void M_DrawLoad(void)
 	M_DrawSaveLoadBorder(LoadDef.x,LoadDef.y+LINEHEIGHT*i);
 	M_WriteText(LoadDef.x,LoadDef.y+LINEHEIGHT*i,savegamestrings[i]);
     }
+#ifdef __PSP__
+    M_PSPDrawLoadedName();
+#endif
 }
 
 
@@ -598,6 +633,9 @@ void M_LoadSelect(int choice)
     M_StringCopy(name, P_SaveGameFile(choice), sizeof(name));
 
     G_LoadGame (name);
+#ifdef __PSP__
+    psp_loaded_slot = choice;
+#endif
     M_ClearMenus ();
 }
 
@@ -612,6 +650,9 @@ void M_LoadGame (int choice)
 	return;
     }
 	
+#ifdef __PSP__
+    M_PSPSelectLoadedSlot(&LoadDef);
+#endif
     M_SetupNextMenu(&LoadDef);
     M_ReadSaveStrings();
 }
@@ -638,6 +679,7 @@ void M_DrawSave(void)
         M_WriteText(SCREENWIDTH / 2 - M_StringWidth(hint) / 2,
                     LoadDef.y + LINEHEIGHT * load_end + 4, hint);
     }
+    M_PSPDrawLoadedName();
 #endif
 
     if (saveStringEnter)
@@ -653,6 +695,9 @@ void M_DrawSave(void)
 void M_DoSave(int slot)
 {
     G_SaveGame (slot,savegamestrings[slot]);
+#ifdef __PSP__
+    psp_loaded_slot = slot;
+#endif
     M_ClearMenus ();
 
     // PICK QUICKSAVE SLOT YET?
@@ -716,6 +761,8 @@ static void M_PSPSave(int slot)
 {
     G_SaveGame(slot, savegamestrings[slot]);
     LoadMenu[slot].status = 1;
+    // The game being played is now this slot's.
+    psp_loaded_slot = slot;
 
     // PICK QUICKSAVE SLOT YET?
     if (quickSaveSlot == -2)
@@ -869,6 +916,9 @@ void M_SaveGame (int choice)
     if (gamestate != GS_LEVEL)
 	return;
 	
+#ifdef __PSP__
+    M_PSPSelectLoadedSlot(&SaveDef);
+#endif
     M_SetupNextMenu(&SaveDef);
     M_ReadSaveStrings();
 }
@@ -1093,6 +1143,9 @@ void M_VerifyNightmare(int key)
 	return;
 		
     G_DeferedInitNew(nightmare,epi+1,1);
+#ifdef __PSP__
+    psp_loaded_slot = -1;   // a new game isn't any save's
+#endif
     M_ClearMenus ();
 }
 
@@ -1105,6 +1158,9 @@ void M_ChooseSkill(int choice)
     }
 	
     G_DeferedInitNew(choice,epi+1,1);
+#ifdef __PSP__
+    psp_loaded_slot = -1;   // a new game isn't any save's
+#endif
     M_ClearMenus ();
 }
 
@@ -1457,16 +1513,43 @@ static void M_DrawPSPControls(void);
 #define PSP_CONTROLS_TOP     38     // y of the first visible row
 
 static void M_PSPDeadZone(int choice);
-static void M_PSPStickCurve(int choice);
+static void M_PSPPrecisionZone(int choice);
+static void M_PSPPrecisionSpeed(int choice);
+static void M_PSPTurnSpeed(int choice);
+static void M_PSPEdgeSpeed(int choice);
+static void M_PSPEdgeRamp(int choice);
+static void M_PSPSmoothTurn(int choice);
 
-// Slider ranges: stick dead zone 0-40%, aim curve exponent 1.0-4.0 (in
-// tenths), both in steps of 1.
+// Slider ranges: stick dead zone 0-40% in steps of 1.
 #define PSP_DEAD_ZONE_MAX   40
-#define PSP_CURVE_MIN       10
-#define PSP_CURVE_MAX       40
+// Two-stage turn curve: precision zone 0-90% of the travel, precision speed
+// 1-50% of the top turn speed.
+#define PSP_ZONE_MAX        90
+#define PSP_SPEED_MIN       1
+#define PSP_SPEED_MAX       50
+// Turn speed 30-360 degrees per second in steps of 10; edge speed 0 (off)
+// to 720 in steps of 20; edge ramp 0-1 s in steps of 0.05 s.
+#define PSP_TURN_SPEED_MIN  30
+#define PSP_TURN_SPEED_MAX  360
+#define PSP_EDGE_SPEED_MAX  720
+#define PSP_EDGE_RAMP_MAX   100
 
-// One row per control, then "Always run", the stick dead zone and aim
-// curve sliders and "Reset to defaults".
+// Rows after the controls (NUM_PSP_CONTROLS + n).
+enum
+{
+    PSP_ROW_ALWAYS_RUN,
+    PSP_ROW_DEAD_ZONE,
+    PSP_ROW_TURN_SPEED,
+    PSP_ROW_EDGE_SPEED,
+    PSP_ROW_EDGE_RAMP,
+    PSP_ROW_SMOOTH_TURN,
+    PSP_ROW_PRECISION_ZONE,
+    PSP_ROW_PRECISION_SPEED,
+    PSP_ROW_RESET,
+};
+
+// One row per control, then "Always run", the stick settings and "Reset to
+// defaults".
 static menuitem_t PSPControlsMenu[] =
 {
     {1, "", M_PSPControlsSelect, 0},
@@ -1478,10 +1561,15 @@ static menuitem_t PSPControlsMenu[] =
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
-    {1, "", M_PSPControlsSelect, 0},        // NUM_PSP_CONTROLS: always run
-    {2, "", M_PSPDeadZone, 0},              // NUM_PSP_CONTROLS + 1
-    {2, "", M_PSPStickCurve, 0},            // NUM_PSP_CONTROLS + 2
-    {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},        // PSP_ROW_ALWAYS_RUN
+    {2, "", M_PSPDeadZone, 0},              // PSP_ROW_DEAD_ZONE
+    {2, "", M_PSPTurnSpeed, 0},             // PSP_ROW_TURN_SPEED
+    {2, "", M_PSPEdgeSpeed, 0},             // PSP_ROW_EDGE_SPEED
+    {2, "", M_PSPEdgeRamp, 0},              // PSP_ROW_EDGE_RAMP
+    {1, "", M_PSPSmoothTurn, 0},            // PSP_ROW_SMOOTH_TURN
+    {2, "", M_PSPPrecisionZone, 0},         // PSP_ROW_PRECISION_ZONE
+    {2, "", M_PSPPrecisionSpeed, 0},        // PSP_ROW_PRECISION_SPEED
+    {1, "", M_PSPControlsSelect, 0},        // PSP_ROW_RESET
 };
 
 static menu_t PSPControlsDef =
@@ -1525,8 +1613,13 @@ static const char *M_PSPButtonName(int button)
     }
 }
 
+// Largest raw nub distance from the centre (128) seen in each direction
+// since the Controls page was opened: left, right, up, down.
+static int psp_nub_max[4];
+
 static void M_PSPControls(int choice)
 {
+    memset(psp_nub_max, 0, sizeof(psp_nub_max));
     M_SetupNextMenu(&PSPControlsDef);
 }
 
@@ -1543,6 +1636,8 @@ static void M_PSPControlsSelect(int choice)
     if (choice > NUM_PSP_CONTROLS)
     {
         PSP_SetDefaultJoyButtons();
+        // It scales the stick's turn speed too.
+        mouseSensitivity = PSP_MOUSE_SENSITIVITY_DEFAULT;
         M_SaveDefaults();
         S_StartSound(NULL, sfx_pistol);
         return;
@@ -1556,13 +1651,41 @@ static void M_PSPControlsSelect(int choice)
 static boolean psp_config_dirty;
 
 // Sliders: choice 0 = left (smaller), 1 = right (larger), one step.
-static void M_PSPStep(int *value, int choice, int min, int max)
+static void M_PSPStepBy(int *value, int choice, int min, int max, int step)
 {
-    *value += choice ? 1 : -1;
+    *value += choice ? step : -step;
     *value = *value < min ? min : *value > max ? max : *value;
 
     // Saved by M_Ticker when the page is left (HOME doesn't save).
     psp_config_dirty = true;
+}
+
+static void M_PSPStep(int *value, int choice, int min, int max)
+{
+    M_PSPStepBy(value, choice, min, max, 1);
+}
+
+static void M_PSPTurnSpeed(int choice)
+{
+    M_PSPStepBy(&psp_turn_speed, choice, PSP_TURN_SPEED_MIN,
+                PSP_TURN_SPEED_MAX, 10);
+}
+
+static void M_PSPEdgeSpeed(int choice)
+{
+    M_PSPStepBy(&psp_edge_speed, choice, 0, PSP_EDGE_SPEED_MAX, 20);
+}
+
+static void M_PSPEdgeRamp(int choice)
+{
+    M_PSPStepBy(&psp_edge_ramp, choice, 0, PSP_EDGE_RAMP_MAX, 5);
+}
+
+static void M_PSPSmoothTurn(int choice)
+{
+    psp_smooth_turn = !psp_smooth_turn;
+    M_SaveDefaults();
+    S_StartSound(NULL, sfx_pistol);
 }
 
 static void M_PSPDeadZone(int choice)
@@ -1570,9 +1693,14 @@ static void M_PSPDeadZone(int choice)
     M_PSPStep(&psp_stick_dead_zone, choice, 0, PSP_DEAD_ZONE_MAX);
 }
 
-static void M_PSPStickCurve(int choice)
+static void M_PSPPrecisionZone(int choice)
 {
-    M_PSPStep(&psp_stick_curve, choice, PSP_CURVE_MIN, PSP_CURVE_MAX);
+    M_PSPStep(&psp_precision_zone, choice, 0, PSP_ZONE_MAX);
+}
+
+static void M_PSPPrecisionSpeed(int choice)
+{
+    M_PSPStep(&psp_precision_speed, choice, PSP_SPEED_MIN, PSP_SPEED_MAX);
 }
 
 // A slider for a value in min..max: the menu thermometer, 10 segments wide,
@@ -1702,12 +1830,12 @@ static void M_PSPControlsRow(int row, int y)
                         M_PSPButtonName(*psp_control_list[row].binding));
         }
     }
-    else if (row == NUM_PSP_CONTROLS)
+    else if (row == NUM_PSP_CONTROLS + PSP_ROW_ALWAYS_RUN)
     {
         M_WriteText(PSPControlsDef.x, y, "ALWAYS RUN");
         M_WriteText(PSPControlsDef.x + 130, y, psp_always_run ? "ON" : "OFF");
     }
-    else if (row == NUM_PSP_CONTROLS + 1)
+    else if (row == NUM_PSP_CONTROLS + PSP_ROW_DEAD_ZONE)
     {
         char label[24];
 
@@ -1719,16 +1847,80 @@ static void M_PSPControlsRow(int row, int y)
         M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3, psp_stick_dead_zone,
                         0, PSP_DEAD_ZONE_MAX);
     }
-    else if (row == NUM_PSP_CONTROLS + 2)
+    else if (row == NUM_PSP_CONTROLS + PSP_ROW_TURN_SPEED)
     {
         char label[24];
 
-        // The exponent: 1.0 is linear; higher is finer near the centre.
-        M_snprintf(label, sizeof(label), "AIM CURVE %d.%d",
-                   psp_stick_curve / 10, psp_stick_curve % 10);
+        // Degrees per second at full deflection.
+        M_snprintf(label, sizeof(label), "TURN SPEED %d", psp_turn_speed);
         M_WriteText(PSPControlsDef.x, y, label);
-        M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3, psp_stick_curve,
-                        PSP_CURVE_MIN, PSP_CURVE_MAX);
+        M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3, psp_turn_speed,
+                        PSP_TURN_SPEED_MIN, PSP_TURN_SPEED_MAX);
+    }
+    else if (row == NUM_PSP_CONTROLS + PSP_ROW_EDGE_SPEED)
+    {
+        char label[24];
+
+        // Degrees per second after holding the edge; off unless faster
+        // than the turn speed.
+        if (psp_edge_speed > psp_turn_speed)
+        {
+            M_snprintf(label, sizeof(label), "EDGE SPEED %d",
+                       psp_edge_speed);
+        }
+        else
+        {
+            M_snprintf(label, sizeof(label), "EDGE SPEED OFF");
+        }
+        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3, psp_edge_speed,
+                        0, PSP_EDGE_SPEED_MAX);
+    }
+    else if (row == NUM_PSP_CONTROLS + PSP_ROW_EDGE_RAMP)
+    {
+        char label[24];
+
+        M_snprintf(label, sizeof(label), "EDGE RAMP %d.%02d S",
+                   psp_edge_ramp / 100, psp_edge_ramp % 100);
+        M_WriteText(PSPControlsDef.x, y, label);
+        if (psp_edge_speed > psp_turn_speed)
+        {
+            M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3, psp_edge_ramp,
+                            0, PSP_EDGE_RAMP_MAX);
+        }
+        else
+        {
+            M_WriteText(PSPControlsDef.x + 130, y, "NOT USED");
+        }
+    }
+    else if (row == NUM_PSP_CONTROLS + PSP_ROW_SMOOTH_TURN)
+    {
+        M_WriteText(PSPControlsDef.x, y, "SMOOTH TURN");
+        M_WriteText(PSPControlsDef.x + 130, y,
+                    psp_smooth_turn ? "ON" : "OFF");
+    }
+    else if (row == NUM_PSP_CONTROLS + PSP_ROW_PRECISION_ZONE
+          || row == NUM_PSP_CONTROLS + PSP_ROW_PRECISION_SPEED)
+    {
+        boolean zone = row == NUM_PSP_CONTROLS + PSP_ROW_PRECISION_ZONE;
+        char label[24];
+
+        M_snprintf(label, sizeof(label), zone ? "PRECISION ZONE %d%%"
+                                              : "PRECISION SPEED %d%%",
+                   zone ? psp_precision_zone : psp_precision_speed);
+        M_WriteText(PSPControlsDef.x, y, label);
+
+        if (zone)
+        {
+            M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3,
+                            psp_precision_zone, 0, PSP_ZONE_MAX);
+        }
+        else
+        {
+            M_PSPDrawSlider(PSPControlsDef.x + 130, y - 3,
+                            psp_precision_speed, PSP_SPEED_MIN,
+                            PSP_SPEED_MAX);
+        }
     }
     else
     {
@@ -1782,6 +1974,29 @@ static void M_DrawPSPControls(void)
     {
         M_PSPDrawArrow(160, PSP_CONTROLS_TOP + LINEHEIGHT * PSP_CONTROLS_ROWS,
                        false);
+    }
+
+    // Live raw nub readout, distance from the centre (0-128) along each
+    // axis, and the largest seen in each direction since the page opened.
+    // Deflection counts as full from 124; the dead zone ends at
+    // 128 * dead zone / 100.
+    {
+        char text[64];
+        int x, y, dx, dy;
+
+        I_PSPNubRaw(&x, &y);
+        dx = x - 128;
+        dy = y - 128;
+        if (-dx > psp_nub_max[0]) psp_nub_max[0] = -dx;
+        if (dx > psp_nub_max[1]) psp_nub_max[1] = dx;
+        if (-dy > psp_nub_max[2]) psp_nub_max[2] = -dy;
+        if (dy > psp_nub_max[3]) psp_nub_max[3] = dy;
+
+        M_snprintf(text, sizeof(text),
+                   "STICK X %d Y %d  MAX L%d R%d U%d D%d",
+                   dx, dy, psp_nub_max[0], psp_nub_max[1],
+                   psp_nub_max[2], psp_nub_max[3]);
+        M_WriteText(160 - M_StringWidth(text) / 2, 159, text);
     }
 }
 #endif
@@ -1950,6 +2165,16 @@ void M_QuitDOOM(int choice)
                  DEH_String(M_SelectEndMessage()));
 #endif
 
+#ifdef __PSP__
+    {
+        // From the menu, Circle on the prompt goes back to it.
+        boolean from_menu = menuactive;
+
+        M_StartMessage(endstring, M_QuitResponse, true);
+        psp_message_keeps_menu = from_menu;
+        return;
+    }
+#endif
     M_StartMessage(endstring,M_QuitResponse,true);
 }
 
@@ -3057,6 +3282,13 @@ void M_Init (void)
         ReadDef1.y = 165;
         ReadMenu1[rdthsempty1].routine = M_FinishReadThis;
     }
+
+#ifdef __PSP__
+    // Circle on any Read This! page goes back to the menu (Ultimate Doom
+    // had no way back: its page's prevMenu was NULL).
+    ReadDef1.prevMenu = &MainDef;
+    ReadDef2.prevMenu = &MainDef;
+#endif
 
     // Versions of doom.exe before the Ultimate Doom release only had
     // three episodes; if we're emulating one of those then don't try

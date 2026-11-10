@@ -32,7 +32,6 @@
 #include "z_zone.h"
 
 #include "psp_sound.h"
-#include "psp_perf.h"   // PERF-LOG
 
 #define OUTPUT_RATE     44100
 #define MIX_SAMPLES     512             // per block: 11.6 ms at 44100 Hz
@@ -160,9 +159,7 @@ static int MixerThread(SceSize args, void *argp)
 
     while (!thread_quit)
     {
-        PERF_BEGIN(PERF_SFXMIX); // PERF-LOG
         MixBlock(out_buf[buf]);
-        PERF_END(PERF_SFXMIX); // PERF-LOG
 
         // The audio hardware reads main memory, not the CPU cache.
         sceKernelDcacheWritebackRange(out_buf[buf], sizeof(out_buf[buf]));

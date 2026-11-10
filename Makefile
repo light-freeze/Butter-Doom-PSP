@@ -32,8 +32,6 @@ INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
 CFLAGS = -O2 -G0 -std=gnu99 -Wall -Wno-unused-variable -Wno-unused-but-set-variable \
          -Wno-unused-function -Wno-format-truncation -Wno-stringop-truncation \
          -DDISABLE_SDL2NET=1 -D_REENTRANT
-CFLAGS += -DDOOMPSP_PERF   # PERF-LOG: temporary performance logging, see psp/psp_perf.h
-OBJS += psp/psp_perf.o     # PERF-LOG
 
 CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
 ASFLAGS  = $(CFLAGS)
@@ -45,12 +43,23 @@ LIBS = -lSDL2_mixer -lvorbisfile -lvorbis -logg -lmodplug -lstdc++ \
        -lpsphprm -lpspctrl -lpsppower -lpspmp3 -lpsputility -lpsprtc -lpng -lz -lm
 
 EXTRA_TARGETS   = EBOOT.PBP
-PSP_EBOOT_TITLE = Chocolate Doom
+PSP_EBOOT_TITLE = Butter Doom
+# XMB icon (144x80) and background (480x272), the user's art in ../assets
+# (outside the repo). The background goes in the PBP's PIC1 slot (ICON1 is
+# the animated icon video, .pmf); ICON1.png is accepted as its old name.
+# Left out of the EBOOT if missing.
+EBOOT_ART = ../assets/images
+PSP_EBOOT_ICON = $(or $(wildcard $(EBOOT_ART)/ICON0.png),NULL)
+PSP_EBOOT_PIC1 = $(or $(wildcard $(EBOOT_ART)/PIC1.png),$(wildcard $(EBOOT_ART)/ICON1.png),NULL)
 PSP_FW_VERSION = 660
 BUILD_PRX = 1
 
 PSPSDK = $(shell psp-config --pspsdk-path)
 include $(PSPSDK)/lib/build.mak
+
+# Repack when the art changes; remake PARAM.SFO when the title changes.
+EBOOT.PBP: $(filter-out NULL,$(PSP_EBOOT_ICON) $(PSP_EBOOT_PIC1))
+PARAM.SFO: Makefile
 
 # Rebuild everything when a header changes.
 $(OBJS): $(wildcard psp/*.h src/*.h src/doom/*.h textscreen/*.h opl/*.h pcsound/*.h)

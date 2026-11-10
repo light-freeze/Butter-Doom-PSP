@@ -21,7 +21,6 @@
 
 #include "psp_mp3music.h"
 #include "psp_platform.h"
-#include "psp_perf.h"   // PERF-LOG
 
 // We provide main() ourselves (SDL_MAIN_HANDLED in i_main.c), so the module
 // header normally supplied by libSDL2main lives here.
@@ -266,7 +265,6 @@ void PSP_Init(int argc, char **argv)
         printf("PSP_Init: failed to set 333 MHz\n");
     }
 
-    PERF_INIT();   // PERF-LOG
 }
 
 void PSP_Trace(const char *step)

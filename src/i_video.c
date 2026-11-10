@@ -51,7 +51,6 @@
 #ifdef __PSP__
 #include <malloc.h>
 #endif
-#include "psp_perf.h" // PERF-LOG
 
 // Pixel format of the 32-bit screen texture. The PSP renderer has no native
 // ARGB8888 textures (SDL would convert every frame), but has ABGR8888.
@@ -542,7 +541,6 @@ void I_StartTic (void)
         return;
     }
 
-    PERF_BEGIN(PERF_EVENTS); // PERF-LOG
     I_GetEvent();
 
     if (usemouse && !nomouse && window_focused)
@@ -554,7 +552,6 @@ void I_StartTic (void)
     {
         I_UpdateJoystick();
     }
-    PERF_END(PERF_EVENTS); // PERF-LOG
 }
 
 
@@ -884,16 +881,13 @@ void I_FinishUpdate (void)
     // 32-bit RGBA buffer and update the intermediate texture with the
     // contents of the RGBA buffer.
 
-    PERF_BEGIN(PERF_BLIT); // PERF-LOG
     SDL_LockTexture(texture, &blit_rect, &argbbuffer->pixels,
                     &argbbuffer->pitch);
     SDL_LowerBlit(screenbuffer, &blit_rect, argbbuffer, &blit_rect);
     SDL_UnlockTexture(texture);
-    PERF_END(PERF_BLIT); // PERF-LOG
 
     // Make sure the pillarboxes are kept clear each frame.
 
-    PERF_BEGIN(PERF_COPY); // PERF-LOG
     SDL_RenderClear(renderer);
 
     if (smooth_pixel_scaling && !force_software_renderer
@@ -920,14 +914,10 @@ void I_FinishUpdate (void)
     }
 
 
-    PERF_END(PERF_COPY); // PERF-LOG
 
     // Draw!
 
-    PERF_BEGIN(PERF_PRESENT); // PERF-LOG
     SDL_RenderPresent(renderer);
-    PERF_END(PERF_PRESENT); // PERF-LOG
-    PERF_FRAME(); // PERF-LOG
 
     // Restore background and undo the disk indicator, if it was drawn.
     V_RestoreDiskBackground();
@@ -1619,7 +1609,6 @@ void I_InitGraphics(void)
         {
             // The 3D view gets its own full-resolution buffer, drawn by
             // the GPU under the 2D layer (see i_video.h).
-            PERF_BENCH_TARGETS(PSPVideo_VramRenderBuffer()); // PERF-LOG
             if (psp_render_vram)
             {
                 I_RenderBuffer = PSPVideo_VramRenderBuffer();

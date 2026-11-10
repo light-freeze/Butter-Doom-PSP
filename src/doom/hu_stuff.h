@@ -34,7 +34,12 @@
 #define HU_BROADCAST	5
 
 #define HU_MSGX		0
+#ifdef __PSP__
+// 4 px lower than vanilla (user's choice).
+#define HU_MSGY		4
+#else
 #define HU_MSGY		0
+#endif
 #define HU_MSGWIDTH	64	// in characters
 #define HU_MSGHEIGHT	1	// in lines
 

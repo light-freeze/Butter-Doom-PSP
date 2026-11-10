@@ -110,10 +110,37 @@ int I_PSPHeldButtons(void);
 
 #define PSP_STICK_DEAD_ZONE_DEFAULT 20
 extern int psp_stick_dead_zone;
-// Aim (turn) curve strength in tenths, c = n/10 (1.0-4.0): turn speed =
-// deflection ^ (1 + 1.5 * (c - 1)) (g_game.c).
-#define PSP_STICK_CURVE_DEFAULT 22
-extern int psp_stick_curve;
+// Two-stage turn curve (g_game.c): a precision zone, the first
+// psp_precision_zone % of the live travel, where turn speed rises in a
+// straight line to psp_precision_speed % of the top speed, then a ramp to
+// full speed.
+#define PSP_PRECISION_ZONE_DEFAULT   80
+#define PSP_PRECISION_SPEED_DEFAULT  15
+extern int psp_precision_zone;
+extern int psp_precision_speed;
+// Turn speeds in degrees per second (g_game.c), before the menu's
+// sensitivity slider: psp_turn_speed at full deflection; holding the stick
+// at the edge ramps up to psp_edge_speed over psp_edge_ramp hundredths of
+// a second (edge speed 0 or not above the turn speed = no edge boost).
+#define PSP_TURN_SPEED_DEFAULT       140
+#define PSP_EDGE_SPEED_DEFAULT       300
+#define PSP_EDGE_RAMP_DEFAULT        30
+extern int psp_turn_speed;
+extern int psp_edge_speed;
+extern int psp_edge_ramp;
+// Default of the menu's mouse sensitivity slider (0-9), which also scales
+// the stick's turn speeds: 5 steps up from the minimum, x1.
+#define PSP_MOUSE_SENSITIVITY_DEFAULT 5
+// 1 = the stick turns the view every frame (g_game.c G_PSPFrameTurn),
+// 0 = once per tic as vanilla.
+#define PSP_SMOOTH_TURN_DEFAULT      1
+extern int psp_smooth_turn;
+// Last raw nub reading, 0-255 each, centre 128 (Controls page readout).
+void I_PSPNubRaw(int *x, int *y);
+// Reads the nub now and gives the turn axis (-32767..32767, inverted as
+// configured). False if the turn axis isn't the nub's x axis; with value
+// NULL only checks that.
+int I_PSPNubTurn(int *value);
 #endif
 
 void I_InitJoystick(void);

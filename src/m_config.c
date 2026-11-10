@@ -838,13 +838,28 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_stick_dead_zone),
 
     //!
-    // Aim curve for turning with the nub, c = psp_stick_curve / 10 (10 =
-    // linear, default 22, up to 40; slider on Options > Controls): turn
-    // speed = deflection to the power 1 + 1.5 * (c - 1). Higher values give
-    // finer control near the centre.
+    // Two-stage turn curve for the nub: over the first psp_precision_zone
+    // percent of the stick's live travel (default 80, 0-90) the turn speed
+    // rises in a straight line to psp_precision_speed percent of the top
+    // speed (default 15, 1-50), then ramps up to full.
     //
 
-    CONFIG_VARIABLE_INT(psp_stick_curve),
+    CONFIG_VARIABLE_INT(psp_precision_zone),
+    CONFIG_VARIABLE_INT(psp_precision_speed),
+
+    //!
+    // Nub turn speeds in degrees per second (times the mouse sensitivity
+    // slider, x1 at 5): psp_turn_speed at full deflection (default 140);
+    // held at the edge, the speed ramps up to psp_edge_speed (default 300,
+    // 0 = off) over psp_edge_ramp hundredths of a second (default 30).
+    // psp_smooth_turn 1 (the default) turns the view every frame instead
+    // of once per tic.
+    //
+
+    CONFIG_VARIABLE_INT(psp_turn_speed),
+    CONFIG_VARIABLE_INT(psp_edge_speed),
+    CONFIG_VARIABLE_INT(psp_edge_ramp),
+    CONFIG_VARIABLE_INT(psp_smooth_turn),
 
     //!
     // If non-zero (the default), always run; holding the run button walks.

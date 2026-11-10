@@ -37,6 +37,7 @@
 static unsigned int stamp;
 static int snapshot_gametic = -1;
 static boolean swapped;
+static fixed_t interp_f;        // R_InterpBegin's fraction
 
 void R_InterpSnapshot(void)
 {
@@ -130,6 +131,7 @@ void R_InterpBegin(void)
     // the remainder of that division ((ms * 35) mod 1000 without overflow).
     f = (fixed_t) ((((I_GetTimeMS() % 1000) * TICRATE) % 1000)
                    * (FRACUNIT / 8) / (1000 / 8));
+    interp_f = f;
 
     for (th = thinkercap.next; th != &thinkercap; th = th->next)
     {
@@ -203,6 +205,24 @@ void R_InterpBegin(void)
     }
 
     swapped = true;
+}
+
+angle_t R_InterpViewAngle(mobj_t *mo, int input_turn)
+{
+    angle_t real;
+
+    if (!swapped || mo->interp_stamp != stamp
+     || abs(mo->real_x - mo->old_x) >= MAX_STEP
+     || abs(mo->real_y - mo->old_y) >= MAX_STEP
+     || abs(mo->real_z - mo->old_z) >= MAX_STEP)
+    {
+        return mo->angle;
+    }
+
+    // The game's own turning (e.g. toward a chainsaw target) interpolated,
+    // the player's input in full.
+    real = mo->real_angle - (angle_t) input_turn;
+    return LerpAngle(mo->old_angle, real, interp_f) + (angle_t) input_turn;
 }
 
 void R_InterpEnd(void)

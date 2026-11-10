@@ -38,7 +38,6 @@
 // True if the hardware MP3 module started; MP3 pack files then play there.
 static boolean psp_mp3_active = false;
 #endif
-#include "psp_perf.h" // PERF-LOG
 
 #endif  // DISABLE_SDL2MIXER
 
@@ -516,7 +515,6 @@ void *I_RegisterSong(void *data, int len)
     }
 
     // No substitution for this track, so use the main module.
-    PERF_PRINTF("[perf] music: no substitute file for this song, using the base music module\n"); // PERF-LOG
     active_music_module = music_module;
     if (active_music_module != NULL)
     {

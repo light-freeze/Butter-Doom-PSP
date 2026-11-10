@@ -31,7 +31,6 @@
 
 #include "r_local.h"
 #include "r_sky.h"
-#include "psp_perf.h" // PERF-LOG
 
 
 
@@ -508,9 +507,7 @@ void R_DrawPlanes (void)
 	    // Full detail: row-wise sky (low detail keeps its column drawer).
 	    if (detailshift == 0)
 	    {
-		PERF_BEGIN(PERF_R_SKY); // PERF-LOG
 		R_DrawSkyPlane(pl);
-		PERF_END(PERF_R_SKY); // PERF-LOG
 		continue;
 	    }
 	    dc_iscale = pspriteyiscale;

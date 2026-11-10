@@ -34,7 +34,9 @@
 
 #include "r_local.h"
 #include "r_sky.h"
-#include "psp_perf.h" // PERF-LOG
+#ifdef __PSP__
+#include "r_interp.h"
+#endif
 
 
 
@@ -952,6 +954,17 @@ void R_SetupFrame (player_t* player)
     viewx = player->mo->x;
     viewy = player->mo->y;
     viewangle = player->mo->angle + viewangleoffset;
+#ifdef __PSP__
+    // Smooth turning (g_game.c): the stick's turn as of this frame.
+    {
+        angle_t smooth;
+
+        if (G_PSPSmoothTurnView(player, &smooth))
+        {
+            viewangle = smooth + viewangleoffset;
+        }
+    }
+#endif
     extralight = player->extralight;
 
     viewz = player->viewz;
@@ -998,23 +1011,17 @@ void R_RenderPlayerView (player_t* player)
     NetUpdate ();
 
     // The head node is the last node output.
-    PERF_BEGIN(PERF_R_BSP); // PERF-LOG
     R_RenderBSPNode (numnodes-1);
-    PERF_END(PERF_R_BSP); // PERF-LOG
 
     // Check for new console commands.
     NetUpdate ();
 
-    PERF_BEGIN(PERF_R_PLANES); // PERF-LOG
     R_DrawPlanes ();
-    PERF_END(PERF_R_PLANES); // PERF-LOG
 
     // Check for new console commands.
     NetUpdate ();
 
-    PERF_BEGIN(PERF_R_MASKED); // PERF-LOG
     R_DrawMasked ();
-    PERF_END(PERF_R_MASKED); // PERF-LOG
 
     // Check for new console commands.
     NetUpdate ();				

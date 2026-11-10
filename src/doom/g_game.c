@@ -76,6 +76,11 @@
 #include "g_game.h"
 
 #ifdef __PSP__
+#include <pspthreadman.h>
+#include "r_interp.h"
+#endif
+
+#ifdef __PSP__
 // 1 (default): run unless the run button is held. Set in default.cfg or
 // Options > Controls.
 int psp_always_run = 1;
@@ -331,6 +336,189 @@ static int G_NextWeapon(int direction)
     return weapon_order_table[i].weapon_num;
 }
 
+#ifdef __PSP__
+// Nub turning (user's design after builds 47-48).
+//
+// Speed: the turn curve maps the deflection m (0..1 of the live travel) to
+// 0..1, times psp_turn_speed degrees per second. Held at the edge (m >=
+// 0.95, kept down to 0.85 so a slight wobble doesn't drop it), extra speed
+// ramps in (smoothstep over psp_edge_ramp hundredths of a second) up to
+// psp_edge_speed: the curve can stay slow for aiming while full turns
+// still happen. Both are scaled by the menu's mouse sensitivity (x1 at 5)
+// and joystick_turn_sensitivity / 10. Vanilla's stick turned at
+// angleturn[1] (1280) per tic = 246 degrees per second.
+//
+// Smooth turning (psp_smooth_turn): G_PSPFrameTurn runs every frame,
+// reads the nub and adds that frame's turn to psp_turn_pending. The next
+// ticcmd carries it (whole angleturn units; the rest stays pending), and
+// psp_turn_sent remembers how much each ticcmd carried until G_Ticker runs
+// it. R_SetupFrame draws the player's angle + what's in flight + what's
+// pending, so the view turns at once instead of up to a tic later, with
+// the input (not the game's own turns) left out of the interpolation.
+
+#define PSP_EDGE_ENTER  0.95f
+#define PSP_EDGE_KEEP   0.85f
+
+static int psp_turn_pending;                // angle_t units, + = left
+static short psp_turn_sent[BACKUPTICS];     // angleturn, by maketic
+static boolean psp_edge_active;
+static int psp_edge_dir;
+static float psp_edge_time;                 // seconds held at the edge
+
+// The turn curve: deflection 0..1 to speed 0..1.
+static float G_PSPTurnCurve(float m)
+{
+    // Two-stage: a straight line to s over the precision zone z, then
+    // u = 0..1 over the rest gives s + b u + c u^3: b carries the
+    // slope on from the zone and the cubic's curvature starts at 0, so
+    // speed and its rate of change are both continuous (the quadratic
+    // ramp of build 48 felt like switching to a faster mode).
+    int zone = psp_precision_zone;
+    int speed = psp_precision_speed;
+    float z, s, b, u;
+
+    zone = zone < 0 ? 0 : zone > 90 ? 90 : zone;
+    speed = speed < 1 ? 1 : speed > 50 ? 50 : speed;
+    z = zone / 100.0f;
+    s = zone > 0 ? speed / 100.0f : 0.0f;
+
+    if (m < z)
+    {
+        return s * m / z;
+    }
+
+    u = (m - z) / (1.0f - z);
+    b = z > 0.0f ? s * (1.0f - z) / z : 0.0f;
+    b = b > 1.0f - s ? 1.0f - s : b;
+    return s + b * u + (1.0f - s - b) * u * u * u;
+}
+
+static void G_PSPEdgeReset(void)
+{
+    psp_edge_active = false;
+    psp_edge_time = 0.0f;
+}
+
+// Turn rate in degrees per second (+ = right) for the stick's turn axis
+// (fixed point, -FRACUNIT..FRACUNIT, + = right), dt seconds after the last
+// call (for the edge ramp).
+static float G_PSPTurnRate(fixed_t axis, float dt)
+{
+    int dir = axis < 0 ? -1 : axis > 0 ? 1 : 0;
+    float m = (axis < 0 ? -axis : axis) / (float) FRACUNIT;
+    int top = psp_turn_speed < 10 ? 10 : psp_turn_speed;
+    float rate;
+
+    m = m > 1.0f ? 1.0f : m;
+    rate = G_PSPTurnCurve(m) * top;
+
+    if (psp_edge_speed > top && dir != 0
+     && (m >= PSP_EDGE_ENTER
+         || (psp_edge_active && dir == psp_edge_dir && m >= PSP_EDGE_KEEP)))
+    {
+        float r;
+
+        if (!psp_edge_active || dir != psp_edge_dir)
+        {
+            psp_edge_active = true;
+            psp_edge_dir = dir;
+            psp_edge_time = 0.0f;
+        }
+
+        psp_edge_time += dt;
+        r = psp_edge_ramp > 0 ? psp_edge_time * 100.0f / psp_edge_ramp : 1.0f;
+        r = r > 1.0f ? 1.0f : r;
+        r = r * r * (3.0f - 2.0f * r);
+        rate += r * (psp_edge_speed - top);
+    }
+    else
+    {
+        G_PSPEdgeReset();
+    }
+
+    rate = rate * joystick_turn_sensitivity / 10.0f;
+    rate = rate * (mouseSensitivity + 2) / 7.0f;
+
+    return dir * rate;
+}
+
+// Smooth turning is possible: the option is on and the turn input is the
+// nub, single player, not a demo and full-resolution angleturn.
+static boolean G_PSPSmoothTurnMode(void)
+{
+    return psp_smooth_turn && use_analog && !netgame && !demoplayback
+        && !lowres_turn && I_PSPNubTurn(NULL);
+}
+
+static boolean G_PSPStrafeHeld(void)
+{
+    return gamekeydown[key_strafe] || mousebuttons[mousebstrafe]
+        || joybuttons[joybstrafe];
+}
+
+void G_PSPFrameTurn(void)
+{
+    static unsigned int last_us;
+    unsigned int now_us = sceKernelGetSystemTimeLow();
+    float dt = (now_us - last_us) / 1000000.0f;
+    player_t *player = &players[consoleplayer];
+    int axis;
+    float turn;
+
+    last_us = now_us;
+    dt = dt > 0.1f ? 0.1f : dt;
+
+    if (!G_PSPSmoothTurnMode() || gamestate != GS_LEVEL
+     || player->mo == NULL || player->playerstate != PST_LIVE)
+    {
+        psp_turn_pending = 0;
+        memset(psp_turn_sent, 0, sizeof(psp_turn_sent));
+        G_PSPEdgeReset();
+        return;
+    }
+
+    // No turning now (the game would drop it, or the stick strafes);
+    // anything pending still goes out with the next ticcmd.
+    if (paused || menuactive || player->mo->reactiontime > 0
+     || G_PSPStrafeHeld() || !I_PSPNubTurn(&axis))
+    {
+        G_PSPEdgeReset();
+        return;
+    }
+
+    turn = G_PSPTurnRate(axis * (FRACUNIT / 32768), dt) * dt;
+    psp_turn_pending -= (int) (turn * (4294967296.0f / 360.0f));
+
+    // Never more than a quarter turn waiting.
+    psp_turn_pending = psp_turn_pending > (int) ANG90 ? (int) ANG90
+                     : psp_turn_pending < -(int) ANG90 ? -(int) ANG90
+                     : psp_turn_pending;
+}
+
+boolean G_PSPSmoothTurnView(player_t *player, angle_t *angle)
+{
+    int inflight = 0;
+    int i;
+
+    if (player != &players[consoleplayer] || player->mo == NULL
+     || player->playerstate != PST_LIVE || !G_PSPSmoothTurnMode())
+    {
+        return false;
+    }
+
+    for (i = 0; i < BACKUPTICS; ++i)
+    {
+        inflight += psp_turn_sent[i] * FRACUNIT;
+    }
+
+    *angle = R_InterpViewAngle(player->mo,
+                               psp_turn_applied_tic == gametic - 1
+                                   ? psp_turn_applied : 0)
+           + inflight + psp_turn_pending;
+    return true;
+}
+#endif
+
 //
 // G_BuildTiccmd
 // Builds a ticcmd from all of the available inputs
@@ -346,6 +534,9 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
     int		tspeed; 
     int		forward;
     int		side;
+#ifdef __PSP__
+    boolean	psp_smooth;
+#endif
 
     memset(cmd, 0, sizeof(ticcmd_t));
 
@@ -374,7 +565,23 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
 #endif
  
     forward = side = 0;
-    
+
+#ifdef __PSP__
+    // Smooth turning: this ticcmd carries the turn the frames since the
+    // last one added (whole angleturn units; the rest stays pending).
+    psp_smooth = G_PSPSmoothTurnMode();
+    psp_turn_sent[maketic % BACKUPTICS] = 0;
+    if (psp_smooth)
+    {
+        int t = psp_turn_pending / FRACUNIT;
+
+        t = t > 32767 ? 32767 : t < -32768 ? -32768 : t;
+        cmd->angleturn += t;
+        psp_turn_pending -= t * FRACUNIT;
+        psp_turn_sent[maketic % BACKUPTICS] = t;
+    }
+#endif
+
     // use two stage accelerative turning
     // on the keyboard and joystick
     if (joyxmove < 0
@@ -426,34 +633,28 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
 	    cmd->angleturn -= angleturn[tspeed]; 
 	if (gamekeydown[key_left] || mousebuttons[mousebturnleft])
 	    cmd->angleturn += angleturn[tspeed]; 
+#ifdef __PSP__
+        // Nub turning: G_PSPTurnRate (above). With smooth turning the
+        // frames already turned (the ticcmd carries it, see the top).
+        if (use_analog && psp_smooth)
+        {
+        }
+        else if (use_analog && joyxmove)
+        {
+            float rate = G_PSPTurnRate(joyxmove, 1.0f / TICRATE);
+
+            cmd->angleturn -= (int) (rate / TICRATE * 65536.0f / 360.0f);
+        }
+#else
         if (use_analog && joyxmove)
         {
             // Cubic response curve allows for finer control when stick
             // deflection is small.
-#ifdef __PSP__
-            // Aim curve: deflection ^ exponent, with the Controls page's
-            // AIM CURVE c (psp_stick_curve / 10, 1.0-4.0) giving exponent
-            // 1 + 1.5 * (c - 1): 1.0 is linear, the default 2.2 gives 2.8,
-            // 4.0 gives 5.5 (the user asked for 50% more effect than c).
-            // The menu's mouse sensitivity slider (0-9, default 5) scales
-            // the stick: x0.29 to x1.57, x1 at 5.
-            {
-                float m = (joyxmove < 0 ? -joyxmove : joyxmove)
-                        / (float) FRACUNIT;
-                int curve = psp_stick_curve < 10 ? 10 : psp_stick_curve;
-
-                m = m > 1.0f ? 1.0f : m;
-                m = powf(m, 1.0f + 1.5f * (curve / 10.0f - 1.0f));
-                joyxmove = (joyxmove < 0 ? -1 : 1) * (int) (m * FRACUNIT);
-            }
-            joyxmove = joyxmove * joystick_turn_sensitivity / 10;
-            joyxmove = joyxmove * (mouseSensitivity + 2) / 7;
-#else
             joyxmove = FixedMul(FixedMul(joyxmove, joyxmove), joyxmove);
             joyxmove = joyxmove * joystick_turn_sensitivity / 10;
-#endif
             cmd->angleturn -= FixedMul(angleturn[1], joyxmove);
         }
+#endif
         else if (joystick_turn_sensitivity)
         {
             if (joyxmove > 0)
@@ -1007,6 +1208,11 @@ void G_Ticker (void)
 	} 
     }
     
+#ifdef __PSP__
+    // Smooth turning: this tic's ticcmd is no longer in flight.
+    psp_turn_sent[(gametic / ticdup) % BACKUPTICS] = 0;
+#endif
+
     // get commands, check consistancy,
     // and build new consistancy check
     buf = (gametic/ticdup)%BACKUPTICS; 

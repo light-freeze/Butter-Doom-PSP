@@ -221,12 +221,20 @@ int joybautomap = 4;        // Select
 void PSP_SetDefaultJoyButtons(void)
 {
     extern int psp_always_run;
-    extern int psp_stick_dead_zone, psp_stick_curve;
+    extern int psp_stick_dead_zone;
+    extern int psp_precision_zone, psp_precision_speed;
+    extern int psp_turn_speed, psp_edge_speed, psp_edge_ramp;
+    extern int psp_smooth_turn;
 
-    // PSP_STICK_DEAD_ZONE_DEFAULT and PSP_STICK_CURVE_DEFAULT (i_joystick.h)
+    // The PSP_*_DEFAULT values in i_joystick.h.
     psp_always_run = 1;
     psp_stick_dead_zone = 20;
-    psp_stick_curve = 22;
+    psp_precision_zone = 80;
+    psp_precision_speed = 15;
+    psp_turn_speed = 140;
+    psp_edge_speed = 300;
+    psp_edge_ramp = 30;
+    psp_smooth_turn = 1;
     joybfire = 0;
     joybstrafe = 12;
     joybuse = 3;

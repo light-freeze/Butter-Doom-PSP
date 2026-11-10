@@ -748,7 +748,6 @@ static boolean ExpandSoundData_SDL(sfxinfo_t *sfxinfo,
 // Load and convert a sound effect
 // Returns true if successful
 
-#include "psp_perf.h" // PERF-LOG
 
 static boolean CacheSFX(sfxinfo_t *sfxinfo)
 {
@@ -801,13 +800,10 @@ static boolean CacheSFX(sfxinfo_t *sfxinfo)
 
     // Sample rate conversion
 
-    PERF_BEGIN(PERF_SFXEXPAND); // PERF-LOG
     if (!ExpandSoundData(sfxinfo, data + 8, samplerate, length))
     {
-        PERF_END(PERF_SFXEXPAND); // PERF-LOG
         return false;
     }
-    PERF_END(PERF_SFXEXPAND); // PERF-LOG
 
 #ifdef DEBUG_DUMP_WAVS
     {

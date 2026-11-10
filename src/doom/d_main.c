@@ -88,7 +88,6 @@ static boolean psp_drew_3d;
 #ifdef __PSP__
 #include "psp_launcher.h"
 #endif
-#include "psp_perf.h" // PERF-LOG
 
 #include "doom_icon.c"
 
@@ -275,7 +274,6 @@ boolean D_Display (void)
     // draw the view directly
     if (gamestate == GS_LEVEL && !automapactive && gametic)
     {
-	PERF_BEGIN(PERF_RENDER); // PERF-LOG
 #ifdef __PSP__
 	R_InterpBegin();
 #endif
@@ -296,7 +294,6 @@ boolean D_Display (void)
 	}
 	psp_drew_3d = true;
 #endif
-	PERF_END(PERF_RENDER); // PERF-LOG
     }
 
     if (gamestate == GS_LEVEL && gametic)
@@ -526,18 +523,17 @@ void D_RunFrame()
     I_StartFrame ();
 
     TryRunTics (); // will run at least one tic
+#ifdef __PSP__
+    G_PSPFrameTurn();
+#endif
 
-    PERF_BEGIN(PERF_SOUNDS); // PERF-LOG
     S_UpdateSounds (players[consoleplayer].mo);// move positional sounds
-    PERF_END(PERF_SOUNDS); // PERF-LOG
 
     // Update display, next frame, with current state if no profiling is on
     if (screenvisible && !nodrawers)
     {
-        PERF_BEGIN(PERF_DISPLAY); // PERF-LOG
         if ((wipe = D_Display ()))
         {
-            PERF_END(PERF_DISPLAY); // PERF-LOG
             // start wipe on this frame
 #ifdef __PSP__
             if (psp_render_native)
@@ -548,7 +544,6 @@ void D_RunFrame()
 
             wipestart = I_GetTime () - 1;
         } else {
-            PERF_END(PERF_DISPLAY); // PERF-LOG
             // normal update
             I_FinishUpdate ();              // page flip or blit buffer
         }
@@ -578,9 +573,7 @@ void D_DoomLoop (void)
     I_GraphicsCheckCommandLine();
     I_SetGrabMouseCallback(D_GrabMouseCallback);
     I_RegisterWindowIcon(doom_icon_data, doom_icon_w, doom_icon_h);
-    PERF_STAMP("begin I_InitGraphics"); // PERF-LOG
     I_InitGraphics();
-    PERF_STAMP("begin EnableLoadingDisk"); // PERF-LOG
     EnableLoadingDisk();
 
     TryRunTics();
@@ -1642,7 +1635,6 @@ void D_DoomMain (void)
 
     modifiedgame = false;
 
-    PERF_STAMP("begin W_Init"); // PERF-LOG
     DEH_printf("W_Init: Init WADfiles.\n");
     D_AddFile(iwadfile);
 
@@ -1915,7 +1907,6 @@ void D_DoomMain (void)
     I_PrintStartupBanner(gamedescription);
     PrintDehackedBanners();
 
-    PERF_STAMP("begin I_Init"); // PERF-LOG
     DEH_printf("I_Init: Setting up machine state.\n");
     I_CheckIsScreensaver();
     I_InitTimer();
@@ -2068,33 +2059,26 @@ void D_DoomMain (void)
         startloadgame = -1;
     }
 
-    PERF_STAMP("begin M_Init"); // PERF-LOG
     DEH_printf("M_Init: Init miscellaneous info.\n");
     M_Init ();
 
-    PERF_STAMP("begin R_Init"); // PERF-LOG
     DEH_printf("R_Init: Init DOOM refresh daemon - ");
     R_Init ();
 
-    PERF_STAMP("begin P_Init"); // PERF-LOG
     DEH_printf("\nP_Init: Init Playloop state.\n");
     P_Init ();
 
-    PERF_STAMP("begin S_Init"); // PERF-LOG
     DEH_printf("S_Init: Setting up sound.\n");
     S_Init (sfxVolume * 8, musicVolume * 8);
 
-    PERF_STAMP("begin D_CheckNetGame"); // PERF-LOG
     DEH_printf("D_CheckNetGame: Checking network game status.\n");
     D_CheckNetGame ();
 
     PrintGameVersion();
 
-    PERF_STAMP("begin HU_Init"); // PERF-LOG
     DEH_printf("HU_Init: Setting up heads up display.\n");
     HU_Init ();
 
-    PERF_STAMP("begin ST_Init"); // PERF-LOG
     DEH_printf("ST_Init: Init status bar.\n");
     ST_Init ();
 

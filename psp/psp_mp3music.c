@@ -28,7 +28,6 @@
 
 #include "i_sound.h"
 #include "psp_mp3music.h"
-#include "psp_perf.h"   // PERF-LOG
 
 #define MP3_BUF_SIZE    (16 * 1024)
 #define PCM_BUF_SIZE    (16 * (1152 / 2))   // sceMp3 wants >= 9216 bytes
@@ -340,7 +339,6 @@ static int OpenStreamAt(const char *path, int loop, unsigned int from_frame,
     int size, start, end;
     char tag[3];
     int ret;
-    PERF_BEGIN(PERF_MUSICOPEN); // PERF-LOG
 
     snprintf(cur_path, sizeof(cur_path), "%s", path);
     cur_loop = loop;
@@ -443,7 +441,6 @@ static int OpenStreamAt(const char *path, int loop, unsigned int from_frame,
            (int) sceMp3GetBitRate(handle), start, end,
            loop ? "looping" : "once", volume, PSP_AUDIO_VOLUME_MAX);
 
-    PERF_END(PERF_MUSICOPEN); // PERF-LOG
     return 1;
 }
 

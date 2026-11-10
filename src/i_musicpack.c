@@ -659,7 +659,6 @@ static void ReadLoopPoints(const char *filename, file_metadata_t *metadata)
 // Given a MUS lump, look up a substitute MUS file to play instead
 // (or NULL to just use normal MIDI playback).
 
-#include "psp_perf.h" // PERF-LOG
 
 static const char *GetSubstituteMusicFile(void *data, size_t data_len)
 {
@@ -1427,13 +1426,7 @@ static void *I_MP_RegisterSong(void *data, int len)
         return NULL;
     }
 
-#ifdef DOOMPSP_PERF // PERF-LOG
-    unsigned int perf_t0 = Perf_NowMs(); // PERF-LOG
-#endif // PERF-LOG
     music = Mix_LoadMUS(filename);
-#ifdef DOOMPSP_PERF // PERF-LOG
-    Perf_Printf("[perf] music: %s %s in %u ms\n", filename, music != NULL ? "opened" : "FAILED to open", Perf_NowMs() - perf_t0); // PERF-LOG
-#endif // PERF-LOG
     if (music == NULL)
     {
         // Fall through and play MIDI normally, but print an error
