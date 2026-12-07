@@ -254,6 +254,18 @@ void PSPVideo_SetSideFlat(const unsigned char *flat)
     }
 }
 
+// The panel: set during the frame into panel_next, copied into panel_flat
+// (which the GPU reads) by Present once the previous list is done.
+static unsigned char __attribute__((aligned(16))) panel_flat[FLAT_SIZE * FLAT_SIZE];
+static unsigned char panel_next[FLAT_SIZE * FLAT_SIZE];
+static int panel_width;
+
+void PSPVideo_SetPanel(const unsigned char *flat, int width)
+{
+    memcpy(panel_next, flat, sizeof(panel_next));
+    panel_width = width;
+}
+
 // The submitted frame is drawn: show it from the next vertical blank
 // (PSP_DISPLAY_SETBUF_NEXTFRAME, set at init; pspsdk's default swaps at
 // once, mid-scan, which tears).
@@ -530,6 +542,21 @@ static void DrawSideFill(float x0, float y0, float x1, float y1)
                    2, 0, v);
 }
 
+// The panel band either side of the 4:3 picture (the main palette's CLUT
+// must be loaded, texture function REPLACE).
+static void DrawPanel(void)
+{
+    sceGuTexImage(0, FLAT_SIZE, FLAT_SIZE, FLAT_SIZE, panel_flat);
+    sceGuTexFilter(filter, filter);
+    sceGuTexWrap(GU_REPEAT, GU_REPEAT);
+    sceGuTexFlush();
+    DrawSideFill((float) (dest_x - panel_width), (float) dest_y,
+                 (float) dest_x, (float) (dest_y + dest_h));
+    DrawSideFill((float) (dest_x + dest_w), (float) dest_y,
+                 (float) (dest_x + dest_w + panel_width),
+                 (float) (dest_y + dest_h));
+}
+
 static void PresentFrame(void (*overlay)(void));
 
 void PSPVideo_Present(void)
@@ -564,6 +591,13 @@ static void PresentFrame(void (*overlay)(void))
     // The previous frame: normally Poll has already shown it; if not, wait
     // for the GPU now.
     CompletePending();
+
+    // The GPU is idle now: the panel for this frame can be put in place.
+    if (panel_width > 0)
+    {
+        memcpy(panel_flat, panel_next, sizeof(panel_flat));
+        sceKernelDcacheWritebackRange(panel_flat, sizeof(panel_flat));
+    }
 
 
     // This list's own copy of the palette.
@@ -673,6 +707,10 @@ static void PresentFrame(void (*overlay)(void))
             DrawSideFill((float) (dest_x + dest_w), top, (float) SCREEN_W,
                          (float) SCREEN_H);
         }
+        if (panel_width > 0)
+        {
+            DrawPanel();
+        }
 
         // The 2D layer on top, with the transparent index see-through.
         sceGuClutLoad(256 / 8, clut2d_gpu[list_index]);
@@ -684,6 +722,10 @@ static void PresentFrame(void (*overlay)(void))
     {
         sceGuClutLoad(256 / 8, clut_gpu[list_index]);
         sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+        if (panel_width > 0)
+        {
+            DrawPanel();
+        }
     }
 
     // A 512x256 texture whose rows are 320 bytes apart; only the top-left
@@ -717,6 +759,7 @@ static void PresentFrame(void (*overlay)(void))
         layer3d = PSPVideo_VramRenderBuffer();
     }
     layer3d_fresh = 0;
+    panel_width = 0;            // set again by the next frame that wants it
 
     if (overlay != NULL)
     {

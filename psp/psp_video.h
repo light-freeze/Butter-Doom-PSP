@@ -41,6 +41,12 @@ void PSPVideo_SetLayers(int show3d, int side_row);
 // The 64x64 border flat used for the side fill.
 void PSPVideo_SetSideFlat(const unsigned char *flat);
 
+// For the next Present only: a band width screen pixels wide either side of
+// the 4:3 picture, its full height, tiled with this 64x64 flat (already
+// shaded) in line with the same flat tiled in the 2D frame. The Read This!
+// page's background, made a little wider than 320.
+void PSPVideo_SetPanel(const unsigned char *flat, int width);
+
 // Native widescreen melt wipe over the whole screen: MeltStart captures the
 // frame on screen (the outgoing one); each MeltStep(tics) advances the melt
 // like f_wipe.c's and returns 1 when it is done. Present() draws it on top.

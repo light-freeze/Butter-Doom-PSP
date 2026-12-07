@@ -278,6 +278,9 @@ static void M_QuickLoad(void);
 static void M_DrawMainMenu(void);
 static void M_DrawReadThis1(void);
 static void M_DrawReadThis2(void);
+#ifdef __PSP__
+static void M_DrawPSPHelp(void);
+#endif
 static void M_DrawNewGame(void);
 static void M_DrawEpisode(void);
 static void M_DrawOptions(void);
@@ -808,6 +811,7 @@ static void SetDefaultSaveName(int slot)
 //
 
 #include "psp_osk.h"
+#include "psp_video.h"
 
 static int psp_save_slot;
 static char psp_save_prompt[128];
@@ -1367,7 +1371,9 @@ void M_DrawOptions(void)
 // pixel as a scale x scale block (whole pixels, nothing blurred).
 //
 
-static void M_PSPDrawPatchScaled(int x, int y, patch_t *patch, int scale)
+// tr: a colour translation for the patch's pixels, or NULL.
+static void M_PSPDrawPatchScaled(int x, int y, patch_t *patch, int scale,
+                                 const byte *tr)
 {
     int col, w = SHORT(patch->width);
 
@@ -1399,7 +1405,8 @@ static void M_PSPDrawPatchScaled(int x, int y, patch_t *patch, int scale)
                     {
                         if (bx >= 0 && bx < SCREENWIDTH)
                         {
-                            I_VideoBuffer[by * SCREENWIDTH + bx] = source[i];
+                            I_VideoBuffer[by * SCREENWIDTH + bx] =
+                                tr != NULL ? tr[source[i]] : source[i];
                         }
                     }
                 }
@@ -1425,7 +1432,7 @@ static void M_PSPWriteTextScaled(int x, int y, const char *string, int scale)
             continue;
         }
 
-        M_PSPDrawPatchScaled(cx, y, hu_font[c], scale);
+        M_PSPDrawPatchScaled(cx, y, hu_font[c], scale, NULL);
         cx += SHORT(hu_font[c]->width) * scale;
     }
 }
@@ -1487,8 +1494,31 @@ static float M_PSPSegmentDist(float px, float py, float ax, float ay,
     return sqrtf(dx * dx + dy * dy);
 }
 
-// Button glyph kinds, in "{X}" "{O}" "{T}" "{S}" order.
-#define PSP_GLYPH_KINDS     4
+// Button glyph kinds: 0-3 in "{X}" "{O}" "{T}" "{S}" order, then (help page
+// only, no text token) the D-pad with its up, down, left or right arm lit,
+// and the analog stick.
+#define PSP_GLYPH_KINDS     9
+#define PSP_GLYPH_DPAD      4       // + 0 up, 1 down, 2 left, 3 right
+#define PSP_GLYPH_STICK     8
+
+// How much of pixel i, j the rectangle x0-x1, y0-y1 covers.
+static float M_PSPRectCover(int i, int j, float x0, float y0,
+                            float x1, float y1)
+{
+    float w = fminf(i + 1, x1) - fmaxf(i, x0);
+    float h = fminf(j + 1, y1) - fmaxf(j, y0);
+
+    return w > 0 && h > 0 ? w * h : 0;
+}
+
+static void M_PSPBlend(float *rgb, int r, int g, int b, float a)
+{
+    if (a < 0) a = 0;
+    if (a > 1) a = 1;
+    rgb[0] += (r - rgb[0]) * a;
+    rgb[1] += (g - rgb[1]) * a;
+    rgb[2] += (b - rgb[2]) * a;
+}
 
 static int M_PSPGlyphKind(char c)
 {
@@ -1550,11 +1580,14 @@ static float M_PSPSymbolDist(int kind, float px, float py, float c)
 static void M_PSPDrawGlyph(int kind, int x, int y)
 {
     // Remapper's symbol colours: Cross, Circle, Triangle, Square.
-    static const int colors[PSP_GLYPH_KINDS][3] =
+    static const int colors[4][3] =
     {
         { 0x8c, 0xb8, 0xff }, { 0xff, 0x70, 0x70 },
         { 0x55, 0xe0, 0xb0 }, { 0xf5, 0x92, 0xe0 },
     };
+    // D-pad arms and the stick, as the game picker's D-pad glyph.
+    static const int lit[3] = { 0xec, 0xee, 0xf2 };
+    static const int dim[3] = { 0x6a, 0x70, 0x7c };
     // -1: outside the badge.
     static short glyphs[PSP_GLYPH_KINDS][PSP_GLYPH_SIZE][PSP_GLYPH_SIZE];
     static boolean built = false;
@@ -1572,7 +1605,8 @@ static void M_PSPDrawGlyph(int kind, int x, int y)
             {
                 for (i = 0; i < PSP_GLYPH_SIZE; ++i)
                 {
-                    float px = i + 0.5f, py = j + 0.5f, a;
+                    float px = i + 0.5f, py = j + 0.5f;
+                    float rgb[3] = { 0x3a, 0x40, 0x4c };    // the badge
 
                     if ((px - c) * (px - c) + (py - c) * (py - c) > r * r)
                     {
@@ -1580,15 +1614,53 @@ static void M_PSPDrawGlyph(int kind, int x, int y)
                         continue;
                     }
 
-                    a = th + 0.5f - M_PSPSymbolDist(k, px, py, c);
-                    if (a < 0) a = 0;
-                    if (a > 1) a = 1;
+                    if (k < PSP_GLYPH_DPAD)
+                    {
+                        M_PSPBlend(rgb, colors[k][0], colors[k][1],
+                                   colors[k][2],
+                                   th + 0.5f - M_PSPSymbolDist(k, px, py, c));
+                    }
+                    else if (k < PSP_GLYPH_STICK)
+                    {
+                        // Arms h either side of the centre line, reaching
+                        // l from the centre; one of them lit.
+                        float h = 1.55f, l = 3.96f, a;
+                        static const float arm[4][4] =
+                        {
+                            { -1, -2, 1, -1 }, { -1, 1, 1, 2 },
+                            { -2, -1, -1, 1 }, { 1, -1, 2, 1 },
+                        };
+                        const float *e = arm[k - PSP_GLYPH_DPAD];
+                        float v[4];
+                        int n;
 
-                    // On the badge, 0x3a404c.
+                        a = M_PSPRectCover(i, j, c - h, c - l, c + h, c + l)
+                          + M_PSPRectCover(i, j, c - l, c - h, c + l, c + h)
+                          - M_PSPRectCover(i, j, c - h, c - h, c + h, c + h);
+                        M_PSPBlend(rgb, dim[0], dim[1], dim[2], a);
+
+                        // -2/2: the arm's end, -1/1: the centre square's
+                        // edge.
+                        for (n = 0; n < 4; ++n)
+                        {
+                            v[n] = c + (e[n] == -2 ? -l : e[n] == 2 ? l
+                                                     : e[n] * h);
+                        }
+                        M_PSPBlend(rgb, lit[0], lit[1], lit[2],
+                                   M_PSPRectCover(i, j, v[0], v[1],
+                                                  v[2], v[3]));
+                    }
+                    else
+                    {
+                        // The stick: a filled disc.
+                        float d = sqrtf((px - c) * (px - c)
+                                      + (py - c) * (py - c));
+
+                        M_PSPBlend(rgb, lit[0], lit[1], lit[2], 3.5f - d);
+                    }
+
                     glyphs[k][j][i] = M_PSPNearestColor(pal,
-                        (int) (0x3a + (colors[k][0] - 0x3a) * a),
-                        (int) (0x40 + (colors[k][1] - 0x40) * a),
-                        (int) (0x4c + (colors[k][2] - 0x4c) * a));
+                        (int) rgb[0], (int) rgb[1], (int) rgb[2]);
                 }
             }
         }
@@ -2158,6 +2230,243 @@ static void M_DrawPSPControls(void)
 
         M_WriteText(160 - M_StringWidth(hint) / 2, 157, hint);
     }
+}
+
+//
+// Read This!: the PSP controls, drawn from the current bindings (the IWADs'
+// HELP1/HELP pages are pictures of the keyboard layout). Game controls on
+// the left, automap and menu buttons on the right; unbound controls are
+// left out. Every game shows this one page.
+//
+
+#define PSP_HELP_TITLE_Y    13      // centre row of the title
+#define PSP_HELP_HEAD_Y     27      // column headings
+#define PSP_HELP_ROW_STEP   11      // a glyph's height
+#define PSP_HELP_DARKEN     22      // background flat's COLORMAP level
+#define PSP_HELP_STICK      100     // "button" number for the analog stick
+#define PSP_HELP_PANEL      9       // background beyond 320, screen px a side
+// Columns: label x and the buttons' right edge. 1 and 317 leave the same
+// margin to the panel's edges as 4 and 314 did with a 6 px panel; the gap
+// between the columns is 14 (user: 6 more).
+#define PSP_HELP_LEFT_X     1
+#define PSP_HELP_LEFT_END   157
+#define PSP_HELP_RIGHT_X    171
+#define PSP_HELP_RIGHT_END  317
+#define PSP_HELP_LEFT       PSP_HELP_LEFT_X, PSP_HELP_LEFT_END
+#define PSP_HELP_RIGHT      PSP_HELP_RIGHT_X, PSP_HELP_RIGHT_END
+
+// The HUD font recoloured white (pill labels) and gold (headings).
+static byte psp_help_white[256], psp_help_gold[256];
+static int psp_help_badge = -1;
+
+static void M_PSPHelpInit(void)
+{
+    const byte *pal;
+    int i;
+
+    if (psp_help_badge >= 0)
+    {
+        return;
+    }
+
+    pal = W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE);
+    for (i = 0; i < 256; ++i)
+    {
+        int v = pal[i * 3];     // the font is red: red is its brightness
+
+        psp_help_white[i] = M_PSPNearestColor(pal, v * 0xec / 255,
+                                              v * 0xee / 255, v * 0xf2 / 255);
+        psp_help_gold[i] = M_PSPNearestColor(pal, v, v * 200 / 255,
+                                             v * 64 / 255);
+    }
+    psp_help_badge = M_PSPNearestColor(pal, 0x3a, 0x40, 0x4c);
+}
+
+static void M_PSPWriteTextTr(int x, int y, const char *s, const byte *tr)
+{
+    for (; *s != '\0'; ++s)
+    {
+        int c = toupper(*s) - HU_FONTSTART;
+
+        if (c < 0 || c >= HU_FONTSIZE)
+        {
+            x += 4;
+            continue;
+        }
+        M_PSPDrawPatchScaled(x, y, hu_font[c], 1, tr);
+        x += SHORT(hu_font[c]->width);
+    }
+}
+
+// A button's glyph kind, or -1 if it is drawn as a labelled pill.
+static int M_PSPButtonGlyph(int button)
+{
+    switch (button)
+    {
+        case 0:  return 0;      // Cross
+        case 1:  return 1;      // Circle
+        case 2:  return 3;      // Square
+        case 3:  return 2;      // Triangle
+        case 11: case 12: case 13: case 14:
+                 return PSP_GLYPH_DPAD + button - 11;
+        case PSP_HELP_STICK:
+                 return PSP_GLYPH_STICK;
+        default: return -1;
+    }
+}
+
+static const char *M_PSPPillLabel(int button)
+{
+    switch (button)
+    {
+        case 4:  return "SELECT";
+        case 6:  return "START";
+        case 9:  return "L";
+        case 10: return "R";
+        default: return NULL;
+    }
+}
+
+// A button's glyph, or its name on a rounded dark label (as the game
+// picker's), right edge at right, beside text whose top row is y.
+static void M_PSPDrawButton(int button, int right, int y)
+{
+    int kind = M_PSPButtonGlyph(button);
+    const char *label = M_PSPPillLabel(button);
+    int w, i, j, top;
+    float r = PSP_GLYPH_SIZE / 2.0f;
+
+    if (kind >= 0)
+    {
+        M_PSPDrawGlyph(kind, right - PSP_GLYPH_SIZE, y);
+        return;
+    }
+    if (label == NULL)
+    {
+        return;
+    }
+
+    w = M_StringWidth(label) + 8;
+    if (w < PSP_GLYPH_SIZE)
+    {
+        w = PSP_GLYPH_SIZE;
+    }
+    top = y + 3 - PSP_GLYPH_SIZE / 2;
+    for (j = 0; j < PSP_GLYPH_SIZE; ++j)
+    {
+        for (i = 0; i < w; ++i)
+        {
+            float px = i + 0.5f, py = j + 0.5f - r;
+            float dx = px < r ? r - px : px > w - r ? px - (w - r) : 0;
+            int sx = right - w + i, sy = top + j;
+
+            if (dx * dx + py * py <= r * r && sx >= 0 && sx < SCREENWIDTH
+             && sy >= 0 && sy < SCREENHEIGHT)
+            {
+                I_VideoBuffer[sy * SCREENWIDTH + sx] = psp_help_badge;
+            }
+        }
+    }
+    M_PSPWriteTextTr(right - w + (w - M_StringWidth(label)) / 2, y, label,
+                     psp_help_white);
+}
+
+// One row: label at x, the button at the column's right edge. Returns the
+// next row's y (the same y if the control is unbound).
+static int M_PSPHelpRow(int x, int right, int y, const char *label,
+                        int button)
+{
+    if (M_PSPButtonGlyph(button) < 0 && M_PSPPillLabel(button) == NULL)
+    {
+        return y;
+    }
+    M_WriteText(x, y, label);
+    M_PSPDrawButton(button, right, y);
+    return y + PSP_HELP_ROW_STEP;
+}
+
+static void M_DrawPSPHelp(void)
+{
+    const byte *flat;
+    byte shaded[64 * 64];
+    int x, y, i;
+
+    inhelpscreens = true;
+    M_PSPHelpInit();
+
+    // Background: the border flat, darkened, also PSP_HELP_PANEL screen
+    // pixels beyond the 320 columns on both sides (the text would
+    // otherwise sit nearly against the edges).
+    flat = W_CacheLumpName(DEH_String(gamemode == commercial ? "GRNROCK"
+                                                             : "FLOOR7_2"),
+                           PU_CACHE);
+    for (i = 0; i < 64 * 64; ++i)
+    {
+        byte p = colormaps[PSP_HELP_DARKEN * 256 + flat[i]];
+
+        shaded[i] = p == PSP_TRANSPARENT_INDEX ? 0 : p;
+    }
+    for (y = 0; y < SCREENHEIGHT; ++y)
+    {
+        for (x = 0; x < SCREENWIDTH; ++x)
+        {
+            I_VideoBuffer[y * SCREENWIDTH + x] =
+                shaded[((y & 63) << 6) + (x & 63)];
+        }
+    }
+    PSPVideo_SetPanel(shaded, PSP_HELP_PANEL);
+
+    if (psp_controls_title_patch != NULL)
+    {
+        V_DrawPatchDirect(160 - SHORT(psp_controls_title_patch->width) / 2,
+                          PSP_HELP_TITLE_Y
+                              - SHORT(psp_controls_title_patch->height) / 2,
+                          psp_controls_title_patch);
+    }
+    else
+    {
+        M_PSPWriteTextScaled(160 - M_StringWidth("CONTROLS"),
+                             PSP_HELP_TITLE_Y - 7, "CONTROLS", 2);
+    }
+
+    // Left: playing.
+    M_PSPWriteTextTr(PSP_HELP_LEFT_X, PSP_HELP_HEAD_Y, "GAME",
+                     psp_help_gold);
+    y = PSP_HELP_HEAD_Y + 13;
+    y = M_PSPHelpRow(PSP_HELP_LEFT, y, "MOVE / TURN", PSP_HELP_STICK);
+    for (i = 0; i < NUM_PSP_CONTROLS; ++i)
+    {
+        if (!psp_control_list[i].automap)
+        {
+            y = M_PSPHelpRow(PSP_HELP_LEFT, y,
+                             psp_control_list[i].binding == &joybspeed
+                                 && psp_always_run
+                                 ? "WALK (HOLD)" : psp_control_list[i].label,
+                             *psp_control_list[i].binding);
+        }
+    }
+
+    // Right: the automap (labels without their "MAP "), then the menu.
+    M_PSPWriteTextTr(PSP_HELP_RIGHT_X, PSP_HELP_HEAD_Y, "AUTOMAP",
+                     psp_help_gold);
+    y = PSP_HELP_HEAD_Y + 13;
+    for (i = 0; i < NUM_PSP_CONTROLS; ++i)
+    {
+        if (psp_control_list[i].automap)
+        {
+            y = M_PSPHelpRow(PSP_HELP_RIGHT, y,
+                             psp_control_list[i].label + 4,
+                             *psp_control_list[i].binding);
+        }
+    }
+    y = M_PSPHelpRow(PSP_HELP_RIGHT, y, "PAN (FOLLOW OFF)", PSP_HELP_STICK);
+
+    y += 6;
+    M_PSPWriteTextTr(PSP_HELP_RIGHT_X, y, "MENU", psp_help_gold);
+    y += 13;
+    y = M_PSPHelpRow(PSP_HELP_RIGHT, y, "OPEN / CLOSE", PSP_BUTTON_START);
+    y = M_PSPHelpRow(PSP_HELP_RIGHT, y, "CONFIRM", 0);
+    M_PSPHelpRow(PSP_HELP_RIGHT, y, "BACK", 1);
 }
 #endif
 
@@ -3519,9 +3828,12 @@ void M_Init (void)
 
     if (gamemode == commercial)
     {
+#ifndef __PSP__
+        // On PSP Read This! stays: it shows the PSP controls in every game.
         MainMenu[readthis] = MainMenu[quitdoom];
         MainDef.numitems--;
         MainDef.y += 8;
+#endif
         NewDef.prevMenu = &MainDef;
         ReadDef1.routine = M_DrawReadThisCommercial;
         ReadDef1.x = 330;
@@ -3534,6 +3846,19 @@ void M_Init (void)
     // had no way back: its page's prevMenu was NULL).
     ReadDef1.prevMenu = &MainDef;
     ReadDef2.prevMenu = &MainDef;
+
+    // Read This! is one page in every game, the PSP controls (M_DrawPSPHelp)
+    // instead of the WAD's keyboard picture; Cross goes back to the menu as
+    // Circle does. Both menus show it, so the F1 path (ReadDef1 or
+    // ReadDef2) agrees with the menu entry. The skull blinks bottom right,
+    // as on the original pages.
+    MainMenu[readthis].routine = M_ReadThis2;
+    ReadDef1.routine = M_DrawPSPHelp;
+    ReadDef2.routine = M_DrawPSPHelp;
+    ReadMenu1[rdthsempty1].routine = M_FinishReadThis;
+    ReadMenu2[rdthsempty2].routine = M_FinishReadThis;
+    ReadDef1.x = ReadDef2.x = 330;
+    ReadDef1.y = ReadDef2.y = 175;
 
     // The user's "Controls" (Options entry) and "CONTROLS" (page title)
     // pictures, at Doom's pixel size, as menu patches in this IWAD's
