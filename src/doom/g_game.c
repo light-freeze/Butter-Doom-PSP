@@ -235,6 +235,10 @@ static int      joyymove;
 static int      joystrafemove;
 static boolean  joyarray[MAX_JOY_BUTTONS + 1]; 
 static boolean *joybuttons = &joyarray[1];		// allow [-1] 
+#ifdef __PSP__
+// Strafe button pressed last: -1 left, 1 right. Wins while both are held.
+static int      psp_last_strafe;
+#endif
  
 static int      savegameslot; 
 static char     savedescription[32]; 
@@ -695,6 +699,16 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
             forward -= forwardmove[speed];
     }
 
+#ifdef __PSP__
+    // Both strafe buttons held: the one pressed last wins, instead of the
+    // two cancelling out.
+    if (joybuttons[joybstrafeleft] && joybuttons[joybstraferight])
+    {
+        side += psp_last_strafe < 0 ? -sidemove[speed] : sidemove[speed];
+    }
+    else
+    {
+#endif
     if (gamekeydown[key_strafeleft]
      || joybuttons[joybstrafeleft]
      || mousebuttons[mousebstrafeleft])
@@ -708,6 +722,9 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
     {
         side += sidemove[speed]; 
     }
+#ifdef __PSP__
+    }
+#endif
 
     if (use_analog && joystrafemove)
     {
@@ -974,6 +991,10 @@ void G_DoLoadLevel (void)
 static void SetJoyButtons(unsigned int buttons_mask)
 {
     int i;
+#ifdef __PSP__
+    boolean was_left = joybuttons[joybstrafeleft];
+    boolean was_right = joybuttons[joybstraferight];
+#endif
 
     for (i=0; i<MAX_JOY_BUTTONS; ++i)
     {
@@ -997,6 +1018,20 @@ static void SetJoyButtons(unsigned int buttons_mask)
 
         joybuttons[i] = button_on;
     }
+
+#ifdef __PSP__
+    // Both new in one event (e.g. held through a level load, which clears
+    // joybuttons): keep the previous order.
+    {
+        boolean new_left = joybuttons[joybstrafeleft] && !was_left;
+        boolean new_right = joybuttons[joybstraferight] && !was_right;
+
+        if (new_left != new_right)
+        {
+            psp_last_strafe = new_left ? -1 : 1;
+        }
+    }
+#endif
 }
 
 static void SetMouseButtons(unsigned int buttons_mask)
