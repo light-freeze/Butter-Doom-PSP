@@ -8,7 +8,7 @@ Version 1.0.1.
 ## Features
 
 - Various performance improvements that ensure good performance and full sound support even on a PSP 1000 series.
-- Game picker at startup: choose Doom, Doom II, TNT or Plutonia, or any custom WAD. WAD restrictions of Choloate Doom apply.
+- Game picker at startup: choose Doom, Doom II, TNT or Plutonia, or any custom WAD. WAD restrictions of Chocolate Doom apply.
 - Native widescreen: the 3D view fills the whole 480x272 screen (classic 4:3 is a setting).
 - Up to 60 fps with smooth movement (the game logic still runs at Doom's original 35 tics per second).
 - Analog stick movement and turning, with a precision zone for fine aiming and a faster turn at the edge of the stick.
