@@ -23,6 +23,7 @@
 
 #include "psp_mp3music.h"
 #include "psp_platform.h"
+#include "psp_sysbuttons.h"
 
 // We provide main() ourselves (SDL_MAIN_HANDLED in i_main.c), so the module
 // header normally supplied by libSDL2main lives here.
@@ -40,6 +41,8 @@ static char log_path[256] = LOG_NAME;
 
 static int ExitCallback(int arg1, int arg2, void *common)
 {
+    // Its callbacks point into our memory, which is about to go.
+    PSP_SysButtonsShutdown();
     fflush(stdout);
     sceKernelExitGame();
     return 0;

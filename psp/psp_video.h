@@ -65,6 +65,11 @@ int PSPVideo_Active(void);
 // current draw buffer. Returns 0 (nothing drawn) without native video.
 int PSPVideo_PresentOverlay(void (*overlay)(void));
 
+// Saves the frame on screen (480x272) as screenshots/<game>_NNNN.bmp in the
+// EBOOT's folder. Returns its path, or NULL if it couldn't (or without the
+// native video).
+const char *PSPVideo_Screenshot(void);
+
 void PSPVideo_Shutdown(void);
 
 #endif // __PSP__

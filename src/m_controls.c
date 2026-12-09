@@ -222,6 +222,7 @@ int joybquicksave = 13;     // D-pad left
 int joybquickload = 14;     // D-pad right
 int joybgammaup = 11;       // D-pad up
 int joybgammadown = 12;     // D-pad down
+int joybscreenshot = -1;    // unbound (note, screen and volume can be bound)
 
 // Automap controls (only while the map is up; they may share buttons with
 // the controls above, which don't see those buttons then).
@@ -263,6 +264,7 @@ void PSP_SetDefaultJoyButtons(void)
     joybquickload = 14;
     joybgammaup = 11;
     joybgammadown = 12;
+    joybscreenshot = -1;
     joybmapzoomin = 1;
     joybmapzoomout = 2;
     joybmapmark = 0;
@@ -293,6 +295,7 @@ int joybquicksave = -1;
 int joybquickload = -1;
 int joybgammaup = -1;
 int joybgammadown = -1;
+int joybscreenshot = -1;
 
 int joybmapzoomin = -1;
 int joybmapzoomout = -1;
@@ -349,6 +352,9 @@ void M_BindBaseControls(void)
     M_BindIntVariable("joyb_quickload",     &joybquickload);
     M_BindIntVariable("joyb_gamma_up",      &joybgammaup);
     M_BindIntVariable("joyb_gamma_down",    &joybgammadown);
+#ifdef __PSP__
+    M_BindIntVariable("joyb_screenshot",    &joybscreenshot);
+#endif
     M_BindIntVariable("joyb_map_zoomin",    &joybmapzoomin);
     M_BindIntVariable("joyb_map_zoomout",   &joybmapzoomout);
     M_BindIntVariable("joyb_map_mark",      &joybmapmark);

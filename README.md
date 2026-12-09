@@ -117,6 +117,14 @@ in-game **Read This!** page shows your current layout.
 Always run is on by default. Run (hold) and strafe (hold) are unbound; bind them on the Controls page if you want
 them. With always run on, the run button walks instead.
 
+**Screenshot** is unbound by default. Bound, it works anywhere (in a level, on the automap, in the menus) and saves the
+screen as `screenshots/<game>_0001.bmp` and so on.
+
+The system buttons (music note, screen, volume up and volume down) can be bound to any control on the Controls page;
+HOME can't. A bound system button no longer does its system job (brightness, volume, sound mode) while the game runs;
+unbound ones keep it. This needs ARK-4 (or another custom firmware with its kernel bridge); without it they stay the
+system's.
+
 ### Automap
 
 | Button | Action |
@@ -170,6 +178,7 @@ Everything lives in `ms0:/PSP/GAME/DOOM/`:
 | `settings/<game>.cfg` | Per-game volumes |
 | `default.cfg` | Controls and other settings |
 | `launcher/` | Optional tile pictures |
+| `screenshots/` | Screenshots |
 | `last_game.txt` | The last game chosen on the picker |
 | `doompsp_log.txt` | Log of the last run (`doompsp_log_prev.txt`: the one before). Please include it in bug reports. |
 

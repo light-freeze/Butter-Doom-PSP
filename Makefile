@@ -24,7 +24,7 @@ TXT_OBJS = $(patsubst %.c,%.o,$(wildcard textscreen/*.c))
 OPL_OBJS = opl/opl.o opl/opl_queue.o opl/opl_sdl.o opl/opl_timer.o opl/opl3.o
 PCS_OBJS = pcsound/pcsound.o pcsound/pcsound_sdl.o
 
-OBJS = psp/psp_platform.o psp/psp_sysctrl.o psp/psp_osk.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
+OBJS = psp/psp_platform.o psp/psp_sysctrl.o psp/psp_osk.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o psp/psp_sysbuttons.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
 
 INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
 
@@ -40,7 +40,7 @@ LIBDIR  =
 LDFLAGS =
 LIBS = -lSDL2_mixer -lvorbisfile -lvorbis -logg -lmodplug -lstdc++ \
        -lSDL2 -lGL -lpspvram -lpspaudio -lpspvfpu -lpspdisplay -lpspgu -lpspge \
-       -lpsphprm -lpspctrl -lpsppower -lpspmp3 -lpsputility -lpsprtc -lpng -lz -lm
+       -lpsphprm -lpspctrl -lpsppower -lpspmp3 -lpsputility -lpsprtc -lpspkubridge -lpng -lz -lm
 
 EXTRA_TARGETS   = EBOOT.PBP
 PSP_EBOOT_TITLE = Butter Doom

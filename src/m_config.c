@@ -1615,6 +1615,14 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(joyb_gamma_up),
     CONFIG_VARIABLE_INT(joyb_gamma_down),
 
+#ifdef __PSP__
+    //!
+    // Joystick virtual button that saves a screenshot (anywhere).
+    //
+
+    CONFIG_VARIABLE_INT(joyb_screenshot),
+#endif
+
     //!
     // Joystick virtual buttons for the automap (only while it is shown):
     // zoom in / out (held), mark, clear marks, follow mode, full map.

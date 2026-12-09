@@ -25,7 +25,9 @@
 #include <pspge.h>
 #include <pspgu.h>
 #include <pspkernel.h>
+#include <sys/stat.h>
 
+#include "psp_launcher.h"
 #include "psp_video.h"
 
 #define FRAME_W     320
@@ -782,6 +784,103 @@ static void PresentFrame(void (*overlay)(void))
         FinishFrame();
     }
 
+}
+
+// Screenshots: screenshots/<game>_NNNN.bmp beside the EBOOT, numbered on
+// from the last one there.
+#define SHOT_ROWS   16      // rows written at a time
+static int shot_next = 1;
+
+const char *PSPVideo_Screenshot(void)
+{
+    static char path[96];
+    static unsigned char rows[SHOT_ROWS * SCREEN_W * 3];
+    const unsigned int *front;
+    unsigned char header[54];
+    unsigned int data_bytes = SCREEN_W * SCREEN_H * 3;
+    const char *game = PSP_GameName();
+    struct stat st;
+    FILE *f;
+    int x, y, n;
+
+    if (!initialized)
+    {
+        printf("Screenshot: needs the native video (psp_native_video 1)\n");
+        return NULL;
+    }
+
+    // The frame on screen: the last one presented, finished and swapped.
+    // Nothing draws into it before the next Present.
+    CompletePending();
+    front = (const unsigned int *)
+        (((unsigned int) sceGeEdramGetAddr()
+          + (draw_offset == 0 ? FB_BYTES : 0)) | 0x40000000);
+
+    mkdir("screenshots", 0777);
+    for (; shot_next < 10000; ++shot_next)
+    {
+        snprintf(path, sizeof(path), "screenshots/%s_%04d.bmp",
+                 game != NULL ? game : "doom", shot_next);
+        if (stat(path, &st) != 0)
+        {
+            break;
+        }
+    }
+    f = shot_next < 10000 ? fopen(path, "wb") : NULL;
+    if (f == NULL)
+    {
+        printf("Screenshot: can't create %s\n", path);
+        return NULL;
+    }
+
+    // A 24-bit BMP: rows from the bottom up, blue-green-red.
+    memset(header, 0, sizeof(header));
+    header[0] = 'B';
+    header[1] = 'M';
+#define PUT32(at, v) (header[at] = (v) & 0xFF, header[(at) + 1] = ((v) >> 8) & 0xFF, \
+                      header[(at) + 2] = ((v) >> 16) & 0xFF, header[(at) + 3] = (v) >> 24)
+    PUT32(2, sizeof(header) + data_bytes);
+    PUT32(10, sizeof(header));
+    PUT32(14, 40);
+    PUT32(18, SCREEN_W);
+    PUT32(22, SCREEN_H);
+    PUT32(26, 1 | (24 << 16));      // planes, bits per pixel
+    PUT32(34, data_bytes);
+    PUT32(38, 2835);                // 72 dpi
+    PUT32(42, 2835);
+#undef PUT32
+    fwrite(header, 1, sizeof(header), f);
+
+    for (y = SCREEN_H - 1; y >= 0; y -= n)
+    {
+        unsigned char *out = rows;
+        int i;
+
+        n = y + 1 < SHOT_ROWS ? y + 1 : SHOT_ROWS;
+        for (i = 0; i < n; ++i)
+        {
+            const unsigned int *line = front + (y - i) * BUF_W;
+
+            for (x = 0; x < SCREEN_W; ++x)
+            {
+                unsigned int c = line[x];       // 0xAABBGGRR
+
+                *out++ = c >> 16;
+                *out++ = c >> 8;
+                *out++ = c;
+            }
+        }
+        fwrite(rows, 1, n * SCREEN_W * 3, f);
+    }
+
+    if (fclose(f) != 0)
+    {
+        printf("Screenshot: writing %s failed\n", path);
+        return NULL;
+    }
+    printf("Screenshot: %s\n", path);
+    ++shot_next;
+    return path;
 }
 
 void PSPVideo_Shutdown(void)

@@ -64,6 +64,7 @@
 #ifdef __PSP__
 #include <math.h>
 #include "psp_platform.h"
+#include "psp_sysbuttons.h"
 #include "i_joystick.h"
 #include "i_video.h"
 #include "m_config.h"
@@ -1696,7 +1697,12 @@ typedef struct
     const char *label;
     int *binding;
     int automap;    // an automap control: may share a button with the rest
+                    // (PSP_CONTROL_ANYWHERE: shares none)
 } psp_control_t;
+
+// A control that acts everywhere (game, automap, menus): its button is taken
+// from every other control.
+#define PSP_CONTROL_ANYWHERE 2
 
 static psp_control_t psp_control_list[] =
 {
@@ -1713,6 +1719,7 @@ static psp_control_t psp_control_list[] =
     { "QUICK LOAD",     &joybquickload },
     { "GAMMA UP",       &joybgammaup },
     { "GAMMA DOWN",     &joybgammadown },
+    { "SCREENSHOT",     &joybscreenshot,   PSP_CONTROL_ANYWHERE },
     { "MAP ZOOM IN",    &joybmapzoomin,    1 },
     { "MAP ZOOM OUT",   &joybmapzoomout,   1 },
     { "MAP MARK",       &joybmapmark,      1 },
@@ -1790,6 +1797,7 @@ static menuitem_t PSPControlsMenu[] =
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},
+    {1, "", M_PSPControlsSelect, 0},
     {1, "", M_PSPControlsSelect, 0},        // PSP_ROW_ALWAYS_RUN
     {2, "", M_PSPDeadZone, 0},              // PSP_ROW_DEAD_ZONE
     {2, "", M_PSPTurnSpeed, 0},             // PSP_ROW_TURN_SPEED
@@ -1838,6 +1846,10 @@ static const char *M_PSPButtonName(int button)
         case 12: return "D-PAD DOWN";
         case 13: return "D-PAD LEFT";
         case 14: return "D-PAD RIGHT";
+        case PSP_SYSBTN_NOTE:    return "NOTE";
+        case PSP_SYSBTN_SCREEN:  return "SCREEN";
+        case PSP_SYSBTN_VOLUP:   return "VOL +";
+        case PSP_SYSBTN_VOLDOWN: return "VOL -";
         default: return "---";
     }
 }
@@ -1956,12 +1968,16 @@ static void M_PSPBind(int button)
     int i;
 
     // A button does one thing: take it away from any other control of the
-    // same kind (automap controls may share buttons with game controls).
+    // same kind (automap controls may share buttons with game controls;
+    // the screenshot shares with none).
     for (i = 0; i < NUM_PSP_CONTROLS; ++i)
     {
+        int kind = psp_control_list[i].automap;
+        int bind_kind = psp_control_list[psp_bind_row].automap;
+
         if (*psp_control_list[i].binding == button
-         && psp_control_list[i].automap
-            == psp_control_list[psp_bind_row].automap)
+         && (kind == bind_kind || kind == PSP_CONTROL_ANYWHERE
+          || bind_kind == PSP_CONTROL_ANYWHERE))
         {
             *psp_control_list[i].binding = -1;
         }
@@ -1982,6 +1998,43 @@ static void M_PSPUnbind(int row)
         M_SaveDefaults();
         S_StartSound(NULL, sfx_pistol);
     }
+}
+
+// The screenshot button: the frame on screen, saved by the video code.
+static void M_PSPScreenshot(void)
+{
+    const char *path = PSPVideo_Screenshot();
+
+    // In a level, as vanilla's "screen shot" (only the HUD shows messages).
+    if (gamestate == GS_LEVEL)
+    {
+        players[consoleplayer].message =
+            DEH_String(path != NULL ? "screen shot" : "screen shot failed");
+    }
+}
+
+// The system buttons (note, screen, volume) bound to a control are taken
+// from the system; all of them while the Controls page waits for a button,
+// so any can be bound.
+static void M_PSPUpdateSysButtons(void)
+{
+    unsigned int bits = 0;
+    int i;
+
+    if (psp_bind_state != PSP_BIND_IDLE)
+    {
+        bits = (1u << PSP_SYSBTN_COUNT) - 1;
+    }
+    for (i = 0; i < NUM_PSP_CONTROLS; ++i)
+    {
+        int button = *psp_control_list[i].binding;
+
+        if (PSP_IS_SYSBTN(button))
+        {
+            bits |= 1u << (button - PSP_SYSBTN_FIRST);
+        }
+    }
+    PSP_SysButtonsSetBlocked(bits);
 }
 
 static boolean M_PSPControlsResponder(event_t *ev)
@@ -2323,6 +2376,10 @@ static const char *M_PSPPillLabel(int button)
         case 6:  return "START";
         case 9:  return "L";
         case 10: return "R";
+        case PSP_SYSBTN_NOTE:    return "NOTE";
+        case PSP_SYSBTN_SCREEN:  return "SCREEN";
+        case PSP_SYSBTN_VOLUP:   return "VOL +";
+        case PSP_SYSBTN_VOLDOWN: return "VOL -";
         default: return NULL;
     }
 }
@@ -2390,6 +2447,7 @@ static void M_DrawPSPHelp(void)
     const byte *flat;
     byte shaded[64 * 64];
     int x, y, i;
+    int heading_y = 0;
 
     inhelpscreens = true;
     M_PSPHelpInit();
@@ -2436,7 +2494,7 @@ static void M_DrawPSPHelp(void)
     y = M_PSPHelpRow(PSP_HELP_LEFT, y, "MOVE / TURN", PSP_HELP_STICK);
     for (i = 0; i < NUM_PSP_CONTROLS; ++i)
     {
-        if (!psp_control_list[i].automap)
+        if (psp_control_list[i].automap == 0)
         {
             y = M_PSPHelpRow(PSP_HELP_LEFT, y,
                              psp_control_list[i].binding == &joybspeed
@@ -2452,7 +2510,7 @@ static void M_DrawPSPHelp(void)
     y = PSP_HELP_HEAD_Y + 13;
     for (i = 0; i < NUM_PSP_CONTROLS; ++i)
     {
-        if (psp_control_list[i].automap)
+        if (psp_control_list[i].automap == 1)
         {
             y = M_PSPHelpRow(PSP_HELP_RIGHT, y,
                              psp_control_list[i].label + 4,
@@ -2466,7 +2524,29 @@ static void M_DrawPSPHelp(void)
     y += 13;
     y = M_PSPHelpRow(PSP_HELP_RIGHT, y, "OPEN / CLOSE", PSP_BUTTON_START);
     y = M_PSPHelpRow(PSP_HELP_RIGHT, y, "CONFIRM", 0);
-    M_PSPHelpRow(PSP_HELP_RIGHT, y, "BACK", 1);
+    y = M_PSPHelpRow(PSP_HELP_RIGHT, y, "BACK", 1);
+
+    // Then what works everywhere (the screenshot), if bound: below the
+    // menu, where there is room (the game column can be full).
+    for (i = 0; i < NUM_PSP_CONTROLS; ++i)
+    {
+        int button = *psp_control_list[i].binding;
+
+        if (psp_control_list[i].automap != PSP_CONTROL_ANYWHERE
+         || (M_PSPButtonGlyph(button) < 0 && M_PSPPillLabel(button) == NULL))
+        {
+            continue;
+        }
+        if (heading_y == 0)
+        {
+            heading_y = y + 6;
+            M_PSPWriteTextTr(PSP_HELP_RIGHT_X, heading_y, "ANYWHERE",
+                             psp_help_gold);
+            y = heading_y + 13;
+        }
+        y = M_PSPHelpRow(PSP_HELP_RIGHT, y, psp_control_list[i].label,
+                         button);
+    }
 }
 #endif
 
@@ -2911,6 +2991,17 @@ boolean M_Responder (event_t* ev)
     if (M_PSPControlsResponder(ev))
     {
         return true;
+    }
+
+    // The screenshot button, anywhere. No other control has its button, so
+    // the press is only taken out of the event (it would open the menu
+    // over the demos, which any new press does).
+    if (ev->type == ev_joystick && joybscreenshot >= 0
+     && joybscreenshot < MAX_VIRTUAL_BUTTONS
+     && (ev->data7 & (1 << joybscreenshot)) != 0)
+    {
+        ev->data7 &= ~(1 << joybscreenshot);
+        M_PSPScreenshot();
     }
 #endif
 
@@ -3763,6 +3854,8 @@ void M_SetupNextMenu(menu_t *menudef)
 void M_Ticker (void)
 {
 #ifdef __PSP__
+    M_PSPUpdateSysButtons();
+
     // Slider changes are saved once the Controls page is left (a save to
     // the memory stick takes ~80 ms: saving every step stuttered).
     if (psp_config_dirty && (!menuactive || currentMenu != &PSPControlsDef))

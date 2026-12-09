@@ -67,6 +67,11 @@ static int psp_controls_version = 0;
 #ifdef __PSP__
 #include <pspctrl.h>
 
+#include "psp_sysbuttons.h"
+
+// System buttons read at this joystick event (PSP_SysButtonsRead).
+static unsigned int psp_sys_buttons;
+
 // Buttons down at the previous joystick event (for event_t data7).
 static int psp_last_buttons = 0;
 
@@ -335,6 +340,15 @@ static int ReadButtonStateGamepad(int vbutton)
         physbutton = vbutton;
     }
 
+#ifdef __PSP__
+    // Note, screen, volume up/down: 15-18, after SDL's buttons (which go no
+    // higher than 14 on the PSP).
+    if (PSP_IS_SYSBTN(physbutton))
+    {
+        return (psp_sys_buttons >> (physbutton - PSP_SYSBTN_FIRST)) & 1;
+    }
+#endif
+
     switch (physbutton)
     {
         case GAMEPAD_BUTTON_TRIGGERLEFT:
@@ -532,6 +546,8 @@ void I_UpdateGamepad(void)
 #define joystick_y_dead_zone      0
 #define joystick_strafe_dead_zone 0
 #define joystick_look_dead_zone   0
+
+        psp_sys_buttons = PSP_SysButtonsRead();
 #endif
 
         ev.type = ev_joystick;
@@ -747,6 +763,12 @@ void I_InitJoystick(void)
     // The nub is read directly in I_UpdateGamepad (SDL sets this too).
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+
+    // Note, screen and volume buttons as game buttons 15-18 (while bound;
+    // m_menu.c sets which). Undone on every exit path: here (I_Quit and
+    // I_Error) and in the HOME exit callback.
+    PSP_SysButtonsInit();
+    I_AtExit(PSP_SysButtonsShutdown, true);
 #endif
 
 #ifdef __PSP__
