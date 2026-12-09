@@ -180,8 +180,6 @@ byte *I_ZoneBase (int *size)
                 fit = (int) ((largest - PSP_ZONE_RESERVE) / (1024 * 1024));
             }
 
-            printf("I_ZoneBase: largest free block %u KiB\n",
-                   (unsigned int) (largest / 1024));
 
             if (fit < default_ram)
             {

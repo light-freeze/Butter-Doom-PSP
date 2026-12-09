@@ -125,7 +125,6 @@ int PSP_OskInput(const char *desc, const char *initial, char *out,
         sceDisplayWaitVblankStart();
     }
 
-    printf("OSK: result %d\n", data.result);
     if (data.result == PSP_UTILITY_OSK_RESULT_CANCELLED)
     {
         return 0;

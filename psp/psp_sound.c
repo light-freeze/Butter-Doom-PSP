@@ -274,9 +274,6 @@ static boolean PSP_InitSound(GameMission_t mission)
         return false;
     }
 
-    printf("PSP sound: mixer on hardware channel %d (%d Hz, %d-sample "
-           "blocks, %d channels)\n", hw_channel, OUTPUT_RATE, MIX_SAMPLES,
-           NUM_CHANNELS);
 
     sound_initialized = true;
     return true;
@@ -410,19 +407,17 @@ static boolean PSP_SoundIsPlaying(int channel)
 static void PSP_CacheSounds(sfxinfo_t *sounds, int num_sounds)
 {
     char namebuf[9];
-    int i, loaded = 0;
+    int i;
 
     for (i = 0; i < num_sounds; ++i)
     {
         GetSfxLumpName(&sounds[i], namebuf, sizeof(namebuf));
         sounds[i].lumpnum = W_CheckNumForName(namebuf);
-        if (sounds[i].lumpnum != -1 && CacheSfx(&sounds[i]) != NULL)
+        if (sounds[i].lumpnum != -1)
         {
-            ++loaded;
+            CacheSfx(&sounds[i]);
         }
     }
-
-    printf("PSP sound: %d sound effects loaded\n", loaded);
 }
 
 static const snddevice_t sound_psp_devices[] =

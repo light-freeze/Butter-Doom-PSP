@@ -239,8 +239,8 @@ static int KernelCall(unsigned int function, unsigned int arg1,
 
 void PSP_SysButtonsInit(void)
 {
-    unsigned int find, controller, impose, covered = 0;
-    int result, i;
+    unsigned int find, controller, impose;
+    int result;
 
     if (slot_count > 0)
     {
@@ -272,13 +272,11 @@ void PSP_SysButtonsInit(void)
 
     result = KernelCall(KernelAddress((const void *) Install),
                         controller, impose);
-    for (i = 0; i < slot_count; ++i)
+    if (slot_count == 0)
     {
-        covered |= slot_mask[i];
+        printf("System buttons: not found (result %d); they stay the "
+               "system's\n", result);
     }
-    printf("System buttons: %s (result %d, buttons 0x%08x)\n",
-           slot_count > 0 ? "wrapped" : "stay the system's", result,
-           covered & OUR_BUTTONS);
 }
 
 void PSP_SysButtonsShutdown(void)

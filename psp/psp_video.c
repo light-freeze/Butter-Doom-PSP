@@ -878,7 +878,6 @@ const char *PSPVideo_Screenshot(void)
         printf("Screenshot: writing %s failed\n", path);
         return NULL;
     }
-    printf("Screenshot: %s\n", path);
     ++shot_next;
     return path;
 }

@@ -1493,13 +1493,10 @@ static void FindMusic(int i, wad_t *wad)
             // Absolute: the music thread opens it with sceIoOpen.
             snprintf(games[i].music_path, sizeof(games[i].music_path),
                      "%s/%s", cwd, path);
-            printf("Launcher: %s: music %s\n", games[i].iwad, path);
             return;
         }
     }
 
-    printf("Launcher: %s: no music/%s/%s.mp3\n", games[i].iwad,
-           games[i].name, names[0]);
 }
 
 // music_volume or sfx_volume (0-15) as the game will play it: from its own
@@ -1555,8 +1552,6 @@ static void LoadArt(int i)
     if (LoadPng(path, &src))
     {
         have_src = 1;
-        printf("Launcher: %s: picture %s (%dx%d)\n", games[i].iwad, path,
-               src.w, src.h);
     }
 
     if (games[i].present && WadOpen(&wad, games[i].iwad))
@@ -1957,7 +1952,6 @@ static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
     n = ScanCustom(&list, highlighted);
     *listp = list;
     *count = n;
-    printf("Launcher: custom list, %d WAD(s)\n", n);
 
     // Start on the WAD chosen last time, else the first usable one.
     ReadLastFile(last, sizeof(last));
@@ -2054,8 +2048,6 @@ const char *PSP_ChooseGame(void)
     {
         games[i].present = FileExists(games[i].iwad);
         any |= games[i].present;
-        printf("Launcher: %s %s\n", games[i].iwad,
-               games[i].present ? "found" : "not found");
     }
 
     // The per-game folders, so it's clear where files go.
@@ -2337,8 +2329,10 @@ void PSP_MoveOldSaves(const char *savedir)
 
         if (FileExists(from) && !FileExists(to))
         {
-            printf("Launcher: moving %s to %s: %s\n", from, to,
-                   MoveFile(from, to) ? "done" : "failed");
+            if (!MoveFile(from, to))
+            {
+                printf("Launcher: can't move %s to %s\n", from, to);
+            }
         }
     }
 }

@@ -368,8 +368,6 @@ static int OpenStreamAt(const char *path, int loop, unsigned int from_frame,
 
         if (frame_pos > start)
         {
-            printf("MP3 music: continuing at byte %d (frame ~%u of %d)\n",
-                   frame_pos, from_frame % total_frames, total_frames);
             start = frame_pos;
             tail_then_loop = loop;
             loop = 0;
@@ -537,7 +535,11 @@ static void ResumeMusic(void)
     int ret, tries;
 
     ret = sceMp3InitResource();
-    printf("MP3 music: resumed (sceMp3InitResource 0x%08x)\n", ret);
+    if (ret < 0)
+    {
+        printf("MP3 music: sceMp3InitResource failed after resume "
+               "(0x%08x)\n", ret);
+    }
 
     if (!resume_song)
     {
@@ -697,7 +699,6 @@ static boolean MP3_Init(void)
     }
 
     module_ok = 1;
-    printf("MP3 music: hardware decoder ready\n");
     return true;
 }
 

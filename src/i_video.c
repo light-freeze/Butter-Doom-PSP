@@ -1381,10 +1381,6 @@ static void PSP_ComputeDestRect(int out_w, int out_h)
     psp_classic_w = psp_dest_rect.w;
     psp_classic_h = psp_dest_rect.h;
 
-    printf("Video: %dx%d picture at %d,%d on a %dx%d screen, %s\n",
-           psp_dest_rect.w, psp_dest_rect.h, psp_dest_rect.x,
-           psp_dest_rect.y, out_w, out_h,
-           psp_native_video ? "native GU" : "SDL renderer");
 }
 #endif
 
@@ -1686,9 +1682,6 @@ void I_InitGraphics(void)
             psp_render_native = 1;
             PSPVideo_SetRenderLayer(I_RenderBuffer, rendwidth, rendheight,
                                     PSP_TRANSPARENT_INDEX);
-            printf("Video: native widescreen, 3D view rendered at %dx%d "
-                   "into %s\n", rendwidth, rendheight,
-                   psp_render_vram ? "VRAM" : "main RAM");
         }
 
         nomouse = true;

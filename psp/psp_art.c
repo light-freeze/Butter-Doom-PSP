@@ -82,7 +82,6 @@ static void ReadIndex(void)
         offset += entries[i].size;
     }
     fclose(f);
-    printf("Art: %d pictures\n", num_entries);
 }
 
 // The named PNG file, malloc'd, or NULL.

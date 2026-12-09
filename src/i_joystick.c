@@ -679,16 +679,12 @@ void I_InitJoystick(void)
 #ifdef __PSP__
     if (psp_controls_version < PSP_CONTROLS_LAYOUT_VERSION)
     {
-        printf("I_InitJoystick: applying the new default PSP button "
-               "layout (version %d)\n", PSP_CONTROLS_LAYOUT_VERSION);
         PSP_SetDefaultJoyButtons();
     }
     else if (psp_controls_version < PSP_CONTROLS_STICK_VERSION)
     {
         extern int mouseSensitivity;    // the game's menu slider
 
-        printf("I_InitJoystick: applying the new default stick settings "
-               "(version %d)\n", PSP_CONTROLS_STICK_VERSION);
         psp_stick_dead_zone = PSP_STICK_DEAD_ZONE_DEFAULT;
         psp_turn_speed = PSP_TURN_SPEED_DEFAULT;
         psp_edge_speed = PSP_EDGE_SPEED_DEFAULT;

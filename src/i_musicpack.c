@@ -1111,7 +1111,6 @@ static void LoadSubstituteConfigs(void)
     {
         musicdir = M_StringJoin(music_pack_path, DIR_SEPARATOR_S,
                                 PSP_GameName(), DIR_SEPARATOR_S, NULL);
-        printf("Music pack folder: %s\n", musicdir);
     }
     else
 #endif
@@ -1188,7 +1187,6 @@ static void LoadSubstituteConfigs(void)
             // The base game's lump names; doom/doom2 only by checksum.
             psp_music_by_name[n] = j == 0;
             ++n;
-            printf("Music pack fallback folder: %s\n", dir);
             for (i = 0; i < arrlen(known_filenames); ++i)
             {
                 AddSubstituteMusic(dir, known_filenames[i].hash_prefix,
