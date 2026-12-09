@@ -8,14 +8,17 @@ Version 1.0.1.
 ## Features
 
 - Various performance improvements that ensure good performance and full sound support even on a PSP 1000 series.
-- Game picker at startup: choose Doom, Doom II, TNT or Plutonia, or any custom WAD.
+- Game picker at startup: choose Doom, Doom II, TNT or Plutonia, or any custom WAD. WAD restrictions of Choloate Doom apply.
 - Native widescreen: the 3D view fills the whole 480x272 screen (classic 4:3 is a setting).
 - Up to 60 fps with smooth movement (the game logic still runs at Doom's original 35 tics per second).
 - Analog stick movement and turning, with a precision zone for fine aiming and a faster turn at the edge of the stick.
 - Every button can be remapped in-game (Options > Controls). Supports binding to all PSP system buttons except for Home.
-- Taking screenshots.
+- Taking screenshots, not initially bound to any button.
 - Music from MP3 files, decoded by the PSP's own audio hardware.
-- Sleep mode (power switch) and resume.
+- Suspend and resume support.
+- Sensible default controls. I find existing Doom ports don't have very natural controls. This control scheme maps strafe 
+  to the shoulder buttons, and move/turn on thumbstick, which lets you move fluidly. I'm no pro Doom player, but I was
+  able to complete E1 without much struggle on Ultra-Violence. KBM is better, but it's as good as it will get on a PSP.
 
 ## Requirements
 
