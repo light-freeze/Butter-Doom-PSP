@@ -9,6 +9,11 @@
 
 #include <stddef.h>
 
+// The release version (BUTTER_VERSION in the Makefile).
+#ifndef BUTTER_VERSION
+#define BUTTER_VERSION "dev"
+#endif
+
 // Call first thing in main(): registers the HOME-button exit callback,
 // redirects stdout/stderr to a log file in the EBOOT's folder and changes
 // into that folder.

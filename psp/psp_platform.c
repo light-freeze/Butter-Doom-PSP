@@ -19,6 +19,8 @@
 
 #include "SDL.h"
 
+#include "config.h"
+
 #include "psp_mp3music.h"
 #include "psp_platform.h"
 
@@ -263,6 +265,8 @@ void PSP_Init(int argc, char **argv)
     }
 
     InitLog();
+    printf("Butter Doom %s (Chocolate Doom %s)\n", BUTTER_VERSION,
+           PACKAGE_VERSION);
 
     // Homebrew starts at 222 MHz; Doom needs the full 333.
     if (scePowerSetClockFrequency(333, 333, 166) < 0)

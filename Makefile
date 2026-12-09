@@ -44,23 +44,31 @@ LIBS = -lSDL2_mixer -lvorbisfile -lvorbis -logg -lmodplug -lstdc++ \
 
 EXTRA_TARGETS   = EBOOT.PBP
 PSP_EBOOT_TITLE = Butter Doom
-# XMB icon (144x80) and background (480x272), the user's art in ../assets
-# (outside the repo). The background goes in the PBP's PIC1 slot (ICON1 is
-# the animated icon video, .pmf); ICON1.png is accepted as its old name.
-# Left out of the EBOOT if missing.
+
+# Release version: shown on the game picker, written as the log's first line,
+# and the XMB's app version (PARAM.SFO APP_VER, "major.minor" as 01.00).
+BUTTER_VERSION = 1.0.0
+CFLAGS   += -DBUTTER_VERSION=\"$(BUTTER_VERSION)\"
+SFOFLAGS  = -s APP_VER=$(shell printf '%02d.%02d' $(word 1,$(subst ., ,$(BUTTER_VERSION))) $(word 2,$(subst ., ,$(BUTTER_VERSION))))
+# XMB icon (144x80), the user's art in ../assets (outside the repo); left
+# out of the EBOOT if missing. No XMB background (PIC1) for release: the
+# XMB shows its own wallpaper. To add one, set PSP_EBOOT_PIC1 to a
+# 480x272 PNG of original art.
 EBOOT_ART = ../assets/images
 PSP_EBOOT_ICON = $(or $(wildcard $(EBOOT_ART)/ICON0.png),NULL)
-PSP_EBOOT_PIC1 = $(or $(wildcard $(EBOOT_ART)/PIC1.png),$(wildcard $(EBOOT_ART)/ICON1.png),NULL)
+PSP_EBOOT_PIC1 = NULL
 
 # Pictures packed into the EBOOT's DATA.PSAR (psp_art.h), read at run time:
-# the Controls entry and page title, the game picker's heading, titles and
-# backgrounds. Missing
-# ones fall back to text (or the game's title screen).
+# the Controls entry and page title, the game picker's heading and titles.
+# Missing ones fall back to text.
 ART_NAMES = doom-bigupper-controls doom-bigupper-controls_caps \
             doom-square-choose-game \
             doom-bigupper-doom doom-bigupper-doom-ii \
-            doom-bigupper-tnt doom-bigupper-plutonia \
-            doom_bg doom_2_bg tnt_bg plutonia_bg
+            doom-bigupper-tnt doom-bigupper-plutonia
+# The picker's backdrops (doom_bg, doom_2_bg, tnt_bg, plutonia_bg) were
+# dropped for release, not being original art: each game's backdrop is the
+# title screen from the player's own WAD. psp_launcher.c still uses them if
+# they are added here.
 ART_FILES = $(wildcard $(addprefix $(EBOOT_ART)/,$(addsuffix .png,$(ART_NAMES))))
 OBJS += psp/psp_art.o
 PSP_EBOOT_PSAR = art.psar
@@ -75,6 +83,8 @@ include $(PSPSDK)/lib/build.mak
 # Repack when the art changes; remake PARAM.SFO when the title changes.
 EBOOT.PBP: $(filter-out NULL,$(PSP_EBOOT_ICON) $(PSP_EBOOT_PIC1)) art.psar
 PARAM.SFO: Makefile
+# ...and recompile what shows the version when it changes.
+psp/psp_platform.o psp/psp_launcher.o: Makefile
 
 art.psar: psp/gen_art.sh Makefile $(ART_FILES)
 	sh psp/gen_art.sh $(EBOOT_ART) $@ $(ART_NAMES)
@@ -86,3 +96,4 @@ $(OBJS): $(wildcard psp/*.h src/*.h src/doom/*.h textscreen/*.h opl/*.h pcsound/
 dist: EBOOT.PBP
 	mkdir -p dist/PSP/GAME/DOOM
 	cp EBOOT.PBP dist/PSP/GAME/DOOM/
+	cp README.md COPYING.md AUTHORS dist/

@@ -2,7 +2,7 @@
 // DoomPSP game picker. See psp_launcher.h.
 //
 // Four tiles across the screen, one per game, over the selected game's
-// background (the user's built-in picture, else its tile picture darkened).
+// background (the user's built-in picture, else its tile picture).
 // A tile's picture is launcher/<game>.png if
 // the player has put one there (any size; cropped to fit), otherwise the
 // game's own title screen (TITLEPIC) read from its WAD with the WAD's
@@ -40,6 +40,7 @@
 #include "psp_art.h"
 #include "psp_launcher.h"
 #include "psp_mp3music.h"
+#include "psp_platform.h"
 
 typedef struct
 {
@@ -107,7 +108,7 @@ typedef struct
 static game_art_t art[NUM_GAMES];
 
 // The user's built-in backgrounds (psp_art.h), 480x272, one per game in
-// games[] order; without one the backdrop is the tile's picture, darkened.
+// games[] order; without one the backdrop is the tile's picture.
 static const char *const backdrop_art[NUM_GAMES] =
 {
     "doom_bg", "doom_2_bg", "tnt_bg", "plutonia_bg",
@@ -1206,6 +1207,12 @@ static void DrawScreen(int selected, int any)
         DrawHints(SCREEN_W / 2, HINT_CY, "{T}CUSTOM WADS", 170);
     }
 
+    // The version, small and dim in the bottom-right corner.
+    text_white = 1;
+    DrawText(SCREEN_W - 6 - TextWidth("V" BUTTER_VERSION, 1), SCREEN_H - 12,
+             "V" BUTTER_VERSION, 1, 110);
+    text_white = 0;
+
     Show();
 }
 
@@ -1633,13 +1640,9 @@ static void LoadArt(int i)
         }
         else if (have_src)
         {
-            // The tile's picture, darkened.
+            // The tile's picture (the WAD's TITLEPIC), at full brightness.
             ResampleCover(&src, art[i].backdrop.pix, SCREEN_W, SCREEN_H,
                           SCREEN_W);
-            for (n = 0; n < SCREEN_W * SCREEN_H; ++n)
-            {
-                art[i].backdrop.pix[n] = Scale(art[i].backdrop.pix[n], 80);
-            }
         }
         else
         {
