@@ -243,7 +243,7 @@ SDL2_mixer packages:
 ## License and credits
 
 Butter Doom is free software under the GNU General Public License, version 2 (see `COPYING.md`). Its source code is
-available at: **<link to the source>**
+available at: https://github.com/light-freeze/Butter-Doom-PSP
 
 - [Chocolate Doom](https://www.chocolate-doom.org/) by Simon Howard and contributors (see `AUTHORS`), based on the
   Doom source code released by id Software.
