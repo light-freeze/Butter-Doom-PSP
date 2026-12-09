@@ -1230,9 +1230,10 @@ static char *PSPLumpNameFile(const char *folder, const lumpinfo_t *lump)
     return ExpandFileExtension(folder, name);
 }
 
-// Per folder, game's first: a file for the song's checksum (the built-in
-// names, or a .cfg), else one named after its lump (d_runnin.mp3; TNT's
-// songs, like any PWAD's, have no built-in names). In the base game's
+// Per folder, game's first. In the game's own folder: a file named after the
+// lump (d_runnin.mp3), else one for the song's checksum (the built-in names,
+// or a .cfg). In the other folders the checksum's file comes first. In the
+// base game's
 // folder the lump name is only used for the IWAD's own lumps, so a song a
 // PWAD replaced doesn't play the original's file; music/doom/ and
 // music/doom2/ are only searched by checksum (a Plutonia lump plays the
@@ -1265,6 +1266,21 @@ static const char *PSPSubstituteMusicFile(void *data, size_t data_len)
 
     for (f = 0; f < PSP_MUSIC_FOLDERS && psp_music_folder[f] != NULL; ++f)
     {
+        // The game's own folder by lump name first: a pack is named after
+        // its game's lumps, and some lumps hold another game's track under
+        // a name this game uses for a different song (TNT's D_COUNTD is
+        // Doom II's D_MESSAG, so the checksum's d_messag.mp3 in music/tnt/
+        // would be TNT's own MESSAG).
+        if (f == 0 && lump != NULL && psp_music_by_name[f])
+        {
+            free(by_name);
+            by_name = PSPLumpNameFile(psp_music_folder[f], lump);
+            if (by_name != NULL)
+            {
+                return by_name;
+            }
+        }
+
         for (i = 0; i < subst_music_len; ++i)
         {
             if (M_StringStartsWith(hash_str, subst_music[i].hash_prefix)
@@ -1276,8 +1292,8 @@ static const char *PSPSubstituteMusicFile(void *data, size_t data_len)
             }
         }
 
-        if (lump != NULL && psp_music_by_name[f]
-         && (f == 0 || W_IsIWADLump(lump)))
+        if (f > 0 && lump != NULL && psp_music_by_name[f]
+         && W_IsIWADLump(lump))
         {
             free(by_name);
             by_name = PSPLumpNameFile(psp_music_folder[f], lump);

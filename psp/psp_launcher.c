@@ -1461,24 +1461,24 @@ static void FindMusic(int i, wad_t *wad)
         free(lump);
     }
 
-    names[0][0] = '\0';
+    snprintf(names[0], sizeof(names[0]), "%s", games[i].music);
+    names[1][0] = '\0';
     if (known != NULL)
     {
-        snprintf(names[0], sizeof(names[0]), "%.*s", (int) strcspn(known, "."),
+        snprintf(names[1], sizeof(names[1]), "%.*s", (int) strcspn(known, "."),
                  known);
     }
-    snprintf(names[1], sizeof(names[1]), "%s", games[i].music);
 
-    // The game's folder by checksum name, then by lump name, then (as the
+    // The game's folder by lump name, then by checksum name, then (as the
     // engine does, i_musicpack.c) music/doom/ and music/doom2/ by checksum
     // name: Plutonia's tracks are all Doom/Doom II ones.
     for (n = 0; n < 4; ++n)
     {
         const char *folder = n < 2 ? games[i].name : n == 2 ? "doom" : "doom2";
-        const char *file = names[n < 2 ? n : 0];
+        const char *file = names[n < 2 ? n : 1];
         char *c;
 
-        for (c = names[n < 2 ? n : 0]; *c; ++c)
+        for (c = names[n < 2 ? n : 1]; *c; ++c)
         {
             *c = tolower((unsigned char) *c);
         }
@@ -1499,7 +1499,7 @@ static void FindMusic(int i, wad_t *wad)
     }
 
     printf("Launcher: %s: no music/%s/%s.mp3\n", games[i].iwad,
-           games[i].name, names[0][0] ? names[0] : names[1]);
+           games[i].name, names[0]);
 }
 
 // music_volume or sfx_volume (0-15) as the game will play it: from its own

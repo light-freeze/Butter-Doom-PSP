@@ -7,21 +7,26 @@ Version 1.0.0.
 
 ## Features
 
+- Various performance improvements that ensure good performance and full sound support even on a PSP 1000 series.
 - Game picker at startup: choose Doom, Doom II, TNT or Plutonia, or any custom WAD.
 - Native widescreen: the 3D view fills the whole 480x272 screen (classic 4:3 is a setting).
 - Up to 60 fps with smooth movement (the game logic still runs at Doom's original 35 tics per second).
 - Analog stick movement and turning, with a precision zone for fine aiming and a faster turn at the edge of the stick.
-- Every button can be remapped in-game (Options > Controls).
+- Every button can be remapped in-game (Options > Controls). Supports binding to all PSP system buttons except for Home.
+- Taking screenshots.
 - Music from MP3 files, decoded by the PSP's own audio hardware.
-- Save names typed on the PSP's on-screen keyboard; saves can be renamed and deleted from the menu.
-- Separate saves, music and volume settings for each game.
-- Sleep mode (power switch) and resume, with the music picking up where it left off.
+- Sleep mode (power switch) and resume.
 
 ## Requirements
 
-- A PSP running custom firmware. Developed and tested on a PSP-1001 with ARK-4. Later models get the extra RAM.
+- A PSP running custom firmware. Tested on a PSP-1001 with ARK-4; it should also work on ARK-5 and on the
+  PSP-2000, PSP-3000 and PSP Go, which get the extra RAM.
 - Your own copy of the game data (the WAD files). **No game data is included.** The Steam/GOG releases of
   Ultimate Doom, Doom II and Final Doom contain them.
+- MP3's of the music files. The PSP supports native MP3 decoding on the media engine processor, essential for
+  reaching the high performance target. You must furnish your own MP3 files, look at the Music Files section for a list
+  of file names to use. I suggest music packs made with the Roland SC-55 sound module, which provides the most authentic
+  recreation of Doom's music.
 
 ## Installation
 
@@ -36,32 +41,66 @@ Version 1.0.0.
    | Final Doom: TNT: Evilution | `tnt.wad` |
    | Final Doom: The Plutonia Experiment | `plutonia.wad` |
 
-3. Optionally add music (see below).
+3. Add the music files (optional, but the games are silent without them). **No music is included**: you need your
+   own recordings of the soundtracks as MP3 files, named and placed as listed below.
 4. Start **Butter Doom** from the XMB's Game menu.
 
 Games whose WAD is missing are shown as grey "NOT FOUND" tiles.
+
+### Music files
+
+Each game has its own folder under `ms0:/PSP/GAME/DOOM/music/`, and each file is named after the song's music lump
+in the WAD, in lower case, with `.mp3` added. Packs in the standard layout (such as the popular Roland SC-55
+recordings) already use these names and can be copied in as they are.
+
+**`music/doom/`** (The Ultimate Doom; 31 files):
+
+```
+d_e1m1.mp3  d_e1m2.mp3  d_e1m3.mp3  d_e1m4.mp3  d_e1m5.mp3  d_e1m6.mp3  d_e1m7.mp3  d_e1m8.mp3  d_e1m9.mp3
+d_e2m1.mp3  d_e2m2.mp3  d_e2m3.mp3  d_e2m4.mp3  d_e2m5.mp3  d_e2m6.mp3  d_e2m7.mp3  d_e2m8.mp3  d_e2m9.mp3
+d_e3m1.mp3  d_e3m2.mp3  d_e3m3.mp3  d_e3m4.mp3  d_e3m5.mp3  d_e3m6.mp3  d_e3m7.mp3  d_e3m8.mp3  d_e3m9.mp3
+d_intro.mp3   title screen
+d_inter.mp3   intermission (between levels)
+d_victor.mp3  end of an episode
+d_bunny.mp3   end of episode 3
+```
+
+Episode 4 has no songs of its own; it plays episode 1-3 songs.
+
+**`music/doom2/`** (Doom II; 35 files) and **`music/tnt/`** (TNT: Evilution; the same 35 names, with TNT's own
+recordings):
+
+```
+d_runnin.mp3  MAP01        d_stlks2.mp3  MAP11        d_count2.mp3  MAP21        d_ultima.mp3  MAP32
+d_stalks.mp3  MAP02        d_theda2.mp3  MAP12        d_ddtbl3.mp3  MAP22        d_dm2ttl.mp3  title screen
+d_countd.mp3  MAP03        d_doom2.mp3   MAP13        d_ampie.mp3   MAP23        d_dm2int.mp3  intermission
+d_betwee.mp3  MAP04        d_ddtbl2.mp3  MAP14        d_theda3.mp3  MAP24        d_read_m.mp3  story screens
+d_doom.mp3    MAP05        d_runni2.mp3  MAP15        d_adrian.mp3  MAP25
+d_the_da.mp3  MAP06        d_dead2.mp3   MAP16        d_messg2.mp3  MAP26
+d_shawn.mp3   MAP07        d_stlks3.mp3  MAP17        d_romer2.mp3  MAP27
+d_ddtblu.mp3  MAP08        d_romero.mp3  MAP18        d_tense.mp3   MAP28
+d_in_cit.mp3  MAP09        d_shawn2.mp3  MAP19        d_shawn3.mp3  MAP29
+d_dead.mp3    MAP10        d_messag.mp3  MAP20        d_openin.mp3  MAP30
+                                                      d_evil.mp3    MAP31
+```
+
+Doom and Doom II reuse some songs under several names (Doom's E2M3 is the intermission song, Doom II's MAP11 is
+MAP02's). A pack that leaves out those duplicates still works: the game recognises the song and plays the file it
+already has.
+
+**`music/plutonia/`** (Plutonia) isn't needed: all of Plutonia's songs are Doom and Doom II songs under other names,
+and it finds them in `music/doom/` and `music/doom2/` by itself. A Plutonia pack can also go in `music/plutonia/`,
+with the same 35 names as Doom II.
 
 ## Music
 
 Doom's music is MIDI, and the PSP has no MIDI synthesizer in this port, so **music needs a music pack**: one recording
 of each song. Without one, the games play silently (sound effects still work).
 
-Put the files in a folder per game under `ms0:/PSP/GAME/DOOM/music/`:
-
-```
-music/doom/      Doom
-music/doom2/     Doom II
-music/tnt/       TNT: Evilution
-music/plutonia/  Plutonia (optional, see below)
-```
-
-Name each file after the song's lump name in the WAD, for example `d_e1m1.mp3`, `d_runnin.mp3`, `d_inter.mp3`.
-Packs in the usual standard-name layout (such as the popular Roland SC-55 recordings) can be copied in as they are.
+The files and folders are listed under [Music files](#music-files) in the installation steps.
 
 - **Use MP3.** MP3 files are decoded by the PSP's media hardware and cost almost no CPU. `.ogg` and `.flac` also
   play, but are decoded in software and can slow the game down.
-- **Plutonia** reuses tracks from Doom and Doom II under different names. If `music/doom/` and `music/doom2/` are
-  filled, Plutonia finds its songs there by themselves; no copies needed.
 - **Custom WADs** look in `music/<wad name>/` first, then in their base game's folder.
 
 The game picker plays each game's title track while it is highlighted.
