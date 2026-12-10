@@ -35,7 +35,7 @@ boolean AM_Responder (event_t* ev);
 // other controls on those buttons are blocked meanwhile.
 unsigned int AM_PSPJoyMask(void);
 // True while the automap is up with follow mode off: the stick pans the
-// map, and the player doesn't move or turn.
+// map, and its directions don't act in the game (AM_PSPJoyMask has them).
 boolean AM_PSPPanning(void);
 #endif
 

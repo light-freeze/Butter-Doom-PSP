@@ -118,8 +118,7 @@ extern int psp_stick_dead_zone;
 #define PSP_PRECISION_SPEED_DEFAULT  15
 extern int psp_precision_zone;
 extern int psp_precision_speed;
-// Turn speeds in degrees per second (g_game.c), before the menu's
-// sensitivity slider: psp_turn_speed at full deflection; holding the stick
+// Turn speeds in degrees per second (g_game.c): psp_turn_speed at full deflection; holding the stick
 // at the edge ramps up to psp_edge_speed over psp_edge_ramp hundredths of
 // a second (edge speed 0 or not above the turn speed = no edge boost).
 #define PSP_TURN_SPEED_DEFAULT       140
@@ -128,17 +127,29 @@ extern int psp_precision_speed;
 extern int psp_turn_speed;
 extern int psp_edge_speed;
 extern int psp_edge_ramp;
-// Default of the menu's mouse sensitivity slider (0-9), which also scales
-// the stick's turn speeds: 5 steps up from the minimum, x1.
-#define PSP_MOUSE_SENSITIVITY_DEFAULT 5
+// Turning with buttons, (g_game.c): speeds in angleturn
+// units per tic (5.2 = 1 degree per second): the start speed for
+// psp_button_start_tics tics, then a smooth ramp over psp_button_ramp
+// hundredths of a second to the running or walking speed. Vanilla's speeds,
+// with its jump after 5 tics (0.14 s) spread over the 0.28 s around it.
+#define PSP_BUTTON_START_SPEED_DEFAULT  320
+#define PSP_BUTTON_START_TICS_DEFAULT   0
+#define PSP_BUTTON_RAMP_DEFAULT         28
+#define PSP_BUTTON_RUN_SPEED_DEFAULT    1280
+#define PSP_BUTTON_WALK_SPEED_DEFAULT   640
+extern int psp_button_start_speed;
+extern int psp_button_start_tics;
+extern int psp_button_ramp;
+extern int psp_button_run_speed;
+extern int psp_button_walk_speed;
 // 1 = the stick turns the view every frame (g_game.c G_PSPFrameTurn),
 // 0 = once per tic as vanilla.
 #define PSP_SMOOTH_TURN_DEFAULT      1
 extern int psp_smooth_turn;
-// Reads the nub now and gives the turn axis (-32767..32767, inverted as
-// configured). False if the turn axis isn't the nub's x axis; with value
-// NULL only checks that.
-int I_PSPNubTurn(int *value);
+// Reads the nub now: its position as in a joystick event's data2 / data3
+// (fixed point, + = right / down). False if there is no nub to read; with
+// x NULL only checks that.
+int I_PSPReadStick(int *x, int *y);
 #endif
 
 void I_InitJoystick(void);

@@ -167,6 +167,21 @@ extern int joybprevweapon;
 extern int joybnextweapon;
 
 #ifdef __PSP__
+// The analog stick's four directions as joystick buttons (joyb_* values),
+// after the system buttons' 15-18 (psp_sysbuttons.h). Any control can be
+// bound to one; the movement controls below then read it analog.
+#define PSP_STICK_UP    20
+#define PSP_STICK_DOWN  21
+#define PSP_STICK_LEFT  22
+#define PSP_STICK_RIGHT 23
+#define PSP_STICK_MASK  (0xfu << PSP_STICK_UP)
+#define PSP_IS_STICK(b) ((b) >= PSP_STICK_UP && (b) <= PSP_STICK_RIGHT)
+
+extern int joybforward;
+extern int joybbackward;
+extern int joybturnleft;
+extern int joybturnright;
+
 // Restore the default PSP button layout (m_controls.c).
 void PSP_SetDefaultJoyButtons(void);
 #endif

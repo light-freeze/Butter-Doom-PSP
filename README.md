@@ -13,7 +13,7 @@ Version 1.0.1.
 - Native widescreen: the 3D view fills the whole 480x272 screen (classic 4:3 is a setting).
 - Up to 60 fps with smooth movement (the game logic still runs at Doom's original 35 tics per second).
 - Analog stick movement and turning, with a precision zone for fine aiming and a faster turn at the edge of the stick.
-- Every button can be remapped in-game (Options > Controls). Supports binding to all PSP system buttons except for Home.
+- Every button and analog stick direction can be remapped in-game (Options > Controls). Supports binding to all PSP system buttons except for Home.
 - Taking screenshots, not initially bound to any button.
 - Music from MP3 files, decoded by the PSP's own audio hardware.
 - Suspend and resume support.
@@ -157,8 +157,13 @@ in-game **Read This!** page shows your current layout.
 | D-pad up / down | Brightness (gamma) up / down |
 | Start | Menu |
 
-Always run is on by default. Run (hold) and strafe (hold) are unbound; bind them on the Controls page if you want
-them. With always run on, the run button walks instead.
+Always run is on by default (Options > Always Run). Run (hold) and strafe (hold) are unbound; bind them on the Controls
+page if you want them. With always run on, the run button walks instead.
+
+Moving forward and back, turning left and right and strafing left and right are separate controls, and each direction
+of the analog stick can be bound like a button: for example strafe on the stick with turning on Circle and Square, or
+movement on the D-pad. Moving, turning and strafing stay analog on the stick; any other control acts when it is pushed
+past halfway. Turning with buttons starts slowly and speeds up (less so while walking), with settings of its own.
 
 **Screenshot** is unbound by default. Bound, it works anywhere (in a level, on the automap, in the menus) and saves the
 screen as `screenshots/<game>_0001.bmp` and so on.
@@ -189,11 +194,17 @@ system's.
 | Triangle (save list) | Rename a save |
 | Square (save and load lists) | Delete a save |
 
-### Stick settings
+### Stick and button turn settings
 
-Options > Controls also has the stick settings: dead zone, turn speed, edge speed and edge ramp (the faster turn at
-the edge of the stick), precision zone and precision speed (a slower range for fine aiming), smooth turning and always
-run. "Reset to defaults" restores the original layout and settings.
+Options > Controls also has the stick's dead zone at the top and, under "Thumbstick Turn Settings", what shapes turning
+with the stick: turn speed, edge speed and edge ramp (the faster turn at the edge of the stick), and precision zone and
+precision speed (a slower range for fine aiming).
+
+"Button Turn Settings" is for turning with buttons: a slow start speed (so a tap aims) and how long it lasts, how long
+the turn takes to ramp up, and the full speeds while running and walking. The speeds are Doom's own; for its sudden
+step up as well, set the start time to 0.14 and the ramp time to 0.
+
+"Reset to defaults" restores the original layout and settings.
 
 ## Settings
 

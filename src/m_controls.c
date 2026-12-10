@@ -20,6 +20,7 @@
 #include "doomkeys.h"
 
 #include "m_config.h"
+#include "m_controls.h"
 #include "m_misc.h"
 
 //
@@ -199,11 +200,17 @@ int key_menu_screenshot = 0;
 // Default PSP layout (PSP_SetDefaultJoyButtons has the same values). Values
 // are SDL_GameControllerButton numbers for SDL's "PSP builtin joypad"
 // mapping: 0 Cross, 1 Circle, 2 Square, 3 Triangle, 4 Select, 6 Start,
-// 9 L, 10 R, 11-14 D-pad up/down/left/right. The analog stick moves
-// (up/down) and turns (left/right). Rebind in Options > Controls.
+// 9 L, 10 R, 11-14 D-pad up/down/left/right, 15-18 the system buttons
+// (psp_sysbuttons.h), 20-23 the analog stick's directions (PSP_STICK_*).
+// Rebind in Options > Controls.
+
+int joybforward = PSP_STICK_UP;
+int joybbackward = PSP_STICK_DOWN;
+int joybturnleft = PSP_STICK_LEFT;
+int joybturnright = PSP_STICK_RIGHT;
 
 int joybfire = 0;           // Cross
-int joybstrafe = -1;        // unbound (hold: stick strafes)
+int joybstrafe = -1;        // unbound (hold: turn controls strafe)
 int joybuse = 3;            // Triangle
 int joybspeed = -1;         // unbound (hold: run, or walk with always run)
 
@@ -240,6 +247,9 @@ void PSP_SetDefaultJoyButtons(void)
     extern int psp_precision_zone, psp_precision_speed;
     extern int psp_turn_speed, psp_edge_speed, psp_edge_ramp;
     extern int psp_smooth_turn;
+    extern int psp_button_start_speed, psp_button_start_tics;
+    extern int psp_button_ramp;
+    extern int psp_button_run_speed, psp_button_walk_speed;
 
     // The PSP_*_DEFAULT values in i_joystick.h.
     psp_always_run = 1;
@@ -250,6 +260,15 @@ void PSP_SetDefaultJoyButtons(void)
     psp_edge_speed = 300;
     psp_edge_ramp = 30;
     psp_smooth_turn = 1;
+    psp_button_start_speed = 320;
+    psp_button_start_tics = 0;
+    psp_button_ramp = 28;
+    psp_button_run_speed = 1280;
+    psp_button_walk_speed = 640;
+    joybforward = PSP_STICK_UP;
+    joybbackward = PSP_STICK_DOWN;
+    joybturnleft = PSP_STICK_LEFT;
+    joybturnright = PSP_STICK_RIGHT;
     joybfire = 0;
     joybstrafe = -1;
     joybuse = 3;
@@ -353,6 +372,10 @@ void M_BindBaseControls(void)
     M_BindIntVariable("joyb_gamma_up",      &joybgammaup);
     M_BindIntVariable("joyb_gamma_down",    &joybgammadown);
 #ifdef __PSP__
+    M_BindIntVariable("joyb_forward",       &joybforward);
+    M_BindIntVariable("joyb_backward",      &joybbackward);
+    M_BindIntVariable("joyb_turnleft",      &joybturnleft);
+    M_BindIntVariable("joyb_turnright",     &joybturnright);
     M_BindIntVariable("joyb_screenshot",    &joybscreenshot);
 #endif
     M_BindIntVariable("joyb_map_zoomin",    &joybmapzoomin);

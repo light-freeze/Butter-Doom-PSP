@@ -82,7 +82,7 @@
 
 #ifdef __PSP__
 // 1 (default): run unless the run button is held. Set in default.cfg or
-// Options > Controls.
+// Options.
 int psp_always_run = 1;
 #endif
 
@@ -210,7 +210,11 @@ static const struct
 #define SLOWTURNTICS	6 
  
 #define NUMKEYS		256 
+#ifdef __PSP__
+#define MAX_JOY_BUTTONS 24      // up to PSP_STICK_RIGHT
+#else
 #define MAX_JOY_BUTTONS 20
+#endif
 
 static boolean  gamekeydown[NUMKEYS]; 
 static int      turnheld;		// for accelerative turning 
@@ -236,8 +240,25 @@ static int      joystrafemove;
 static boolean  joyarray[MAX_JOY_BUTTONS + 1]; 
 static boolean *joybuttons = &joyarray[1];		// allow [-1] 
 #ifdef __PSP__
-// Strafe button pressed last: -1 left, 1 right. Wins while both are held.
-static int      psp_last_strafe;
+// The movement controls, in pairs of opposites.
+enum
+{
+    PSP_PAIR_TURN,
+    PSP_PAIR_MOVE,
+    PSP_PAIR_STRAFE,
+    NUM_PSP_PAIRS
+};
+static const int *const psp_pairs[NUM_PSP_PAIRS][2] =
+{
+    { &joybturnleft,    &joybturnright },
+    { &joybforward,     &joybbackward },
+    { &joybstrafeleft,  &joybstraferight },
+};
+// Which of each pair was pressed last (-1 first, 1 second): it wins while
+// both are held.
+static int      psp_last_dir[NUM_PSP_PAIRS];
+// The stick at the last joystick event (+ = right / down).
+static int      psp_stick_x, psp_stick_y;
 #endif
  
 static int      savegameslot; 
@@ -348,8 +369,7 @@ static int G_NextWeapon(int direction)
 // 0.95, kept down to 0.85 so a slight wobble doesn't drop it), extra speed
 // ramps in (smoothstep over psp_edge_ramp hundredths of a second) up to
 // psp_edge_speed: the curve can stay slow for aiming while full turns
-// still happen. Both are scaled by the menu's mouse sensitivity (x1 at 5)
-// and joystick_turn_sensitivity / 10. Vanilla's stick turned at
+// still happen. Both are scaled by joystick_turn_sensitivity / 10. Vanilla's stick turned at
 // angleturn[1] (1280) per tic = 246 degrees per second.
 //
 // Smooth turning (psp_smooth_turn): G_PSPFrameTurn runs every frame,
@@ -368,6 +388,53 @@ static short psp_turn_sent[BACKUPTICS];     // angleturn, by maketic
 static boolean psp_edge_active;
 static int psp_edge_dir;
 static float psp_edge_time;                 // seconds held at the edge
+static int psp_button_full;                 // button turn speed after ramp
+static float psp_button_time;               // seconds held
+static int psp_button_dir;
+
+// How far a movement control is pressed, 0..FRACUNIT, with the stick at
+// x, y: analog if it is bound to a stick direction.
+static fixed_t G_PSPControlAmount(int binding, int x, int y)
+{
+    int v;
+
+    if (binding < 0 || binding >= MAX_JOY_BUTTONS)
+    {
+        return 0;
+    }
+    if (!use_analog || !PSP_IS_STICK(binding))
+    {
+        return joybuttons[binding] ? FRACUNIT : 0;
+    }
+    if (AM_PSPJoyMask() & (1u << binding))      // the automap's
+    {
+        return 0;
+    }
+
+    v = binding == PSP_STICK_UP ? -y : binding == PSP_STICK_DOWN ? y
+      : binding == PSP_STICK_LEFT ? -x : x;
+    return v < 0 ? 0 : v > FRACUNIT ? FRACUNIT : v;
+}
+
+// A pair of movement controls as an axis (- = its first control, + = its
+// second). digital (may be NULL): whether a button gave it, not the stick.
+static fixed_t G_PSPPairAxis(int pair, int x, int y, boolean *digital)
+{
+    int first = *psp_pairs[pair][0], second = *psp_pairs[pair][1];
+    fixed_t a = G_PSPControlAmount(first, x, y);
+    fixed_t b = G_PSPControlAmount(second, x, y);
+    fixed_t v = b - a;
+
+    if (joybuttons[first] && joybuttons[second] && a > 0 && b > 0)
+    {
+        v = psp_last_dir[pair] < 0 ? -a : b;
+    }
+    if (digital != NULL)
+    {
+        *digital = v != 0 && !PSP_IS_STICK(v < 0 ? first : second);
+    }
+    return v;
+}
 
 // The turn curve: deflection 0..1 to speed 0..1.
 static float G_PSPTurnCurve(float m)
@@ -408,15 +475,48 @@ static void G_PSPEdgeReset(void)
     psp_edge_time = 0.0f;
 }
 
-// Turn rate in degrees per second (+ = right) for the stick's turn axis
+// A button's turn speed (angleturn units per tic), time seconds after it was
+// pressed: the start speed, so that a tap aims, then a smooth ramp to the
+// full one (running or walking; G_BuildTiccmd sets it).
+static float G_PSPButtonTurn(float time)
+{
+    float u = time - (float) psp_button_start_tics / TICRATE;
+
+    if (u < 0.0f)
+    {
+        return psp_button_start_speed;
+    }
+    u = psp_button_ramp > 0 ? u * 100.0f / psp_button_ramp : 1.0f;
+    u = u > 1.0f ? 1.0f : u;
+    u = u * u * (3.0f - 2.0f * u);
+    return psp_button_start_speed
+         + u * (psp_button_full - psp_button_start_speed);
+}
+
+// Turn rate in degrees per second (+ = right) for the turn controls' axis
 // (fixed point, -FRACUNIT..FRACUNIT, + = right), dt seconds after the last
-// call (for the edge ramp).
-static float G_PSPTurnRate(fixed_t axis, float dt)
+// call (for the ramps). digital: from a button, which has settings of its own
+// (G_PSPButtonTurn) and none of the stick's.
+static float G_PSPTurnRate(fixed_t axis, boolean digital, float dt)
 {
     int dir = axis < 0 ? -1 : axis > 0 ? 1 : 0;
     float m = (axis < 0 ? -axis : axis) / (float) FRACUNIT;
     int top = psp_turn_speed < 10 ? 10 : psp_turn_speed;
     float rate;
+
+    if (!digital || dir != psp_button_dir)
+    {
+        psp_button_time = 0.0f;
+    }
+    psp_button_dir = dir;
+    if (digital)
+    {
+        // The speed halfway through this step.
+        rate = G_PSPButtonTurn(psp_button_time + dt / 2.0f);
+        psp_button_time += dt;
+        G_PSPEdgeReset();
+        return dir * rate * TICRATE * 360.0f / 65536.0f;
+    }
 
     m = m > 1.0f ? 1.0f : m;
     rate = G_PSPTurnCurve(m) * top;
@@ -446,17 +546,16 @@ static float G_PSPTurnRate(fixed_t axis, float dt)
     }
 
     rate = rate * joystick_turn_sensitivity / 10.0f;
-    rate = rate * (mouseSensitivity + 2) / 7.0f;
 
     return dir * rate;
 }
 
-// Smooth turning is possible: the option is on and the turn input is the
-// nub, single player, not a demo and full-resolution angleturn.
+// Smooth turning is possible: the option is on and the nub can be read,
+// single player, not a demo and full-resolution angleturn.
 static boolean G_PSPSmoothTurnMode(void)
 {
     return psp_smooth_turn && use_analog && !netgame && !demoplayback
-        && !lowres_turn && I_PSPNubTurn(NULL);
+        && !lowres_turn && I_PSPReadStick(NULL, NULL);
 }
 
 static boolean G_PSPStrafeHeld(void)
@@ -471,7 +570,9 @@ void G_PSPFrameTurn(void)
     unsigned int now_us = sceKernelGetSystemTimeLow();
     float dt = (now_us - last_us) / 1000000.0f;
     player_t *player = &players[consoleplayer];
-    int axis;
+    int x, y;
+    fixed_t axis;
+    boolean digital;
     float turn;
 
     last_us = now_us;
@@ -483,19 +584,22 @@ void G_PSPFrameTurn(void)
         psp_turn_pending = 0;
         memset(psp_turn_sent, 0, sizeof(psp_turn_sent));
         G_PSPEdgeReset();
+        psp_button_time = 0.0f;
         return;
     }
 
-    // No turning now (the game would drop it, or the stick strafes);
-    // anything pending still goes out with the next ticcmd.
+    // No turning now (the game would drop it, or the turn controls
+    // strafe); anything pending still goes out with the next ticcmd.
     if (paused || menuactive || player->mo->reactiontime > 0
-     || G_PSPStrafeHeld() || AM_PSPPanning() || !I_PSPNubTurn(&axis))
+     || G_PSPStrafeHeld() || !I_PSPReadStick(&x, &y))
     {
         G_PSPEdgeReset();
+        psp_button_time = 0.0f;
         return;
     }
 
-    turn = G_PSPTurnRate(axis * (FRACUNIT / 32768), dt) * dt;
+    axis = G_PSPPairAxis(PSP_PAIR_TURN, x, y, &digital);
+    turn = G_PSPTurnRate(axis, digital, dt) * dt;
     psp_turn_pending -= (int) (turn * (4294967296.0f / 360.0f));
 
     // Never more than a quarter turn waiting.
@@ -545,6 +649,7 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
     int		side;
 #ifdef __PSP__
     boolean	psp_smooth;
+    boolean	psp_digital_turn;
 #endif
 
     memset(cmd, 0, sizeof(ticcmd_t));
@@ -589,6 +694,14 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
         psp_turn_pending -= t * FRACUNIT;
         psp_turn_sent[maketic % BACKUPTICS] = t;
     }
+
+    // The movement controls, whatever they are bound to, in place of
+    // vanilla's joystick axes.
+    joyxmove = G_PSPPairAxis(PSP_PAIR_TURN, psp_stick_x, psp_stick_y,
+                             &psp_digital_turn);
+    joyymove = G_PSPPairAxis(PSP_PAIR_MOVE, psp_stick_x, psp_stick_y, NULL);
+    joystrafemove = G_PSPPairAxis(PSP_PAIR_STRAFE, psp_stick_x, psp_stick_y,
+                                  NULL);
 #endif
 
     // use two stage accelerative turning
@@ -607,6 +720,9 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
 	tspeed = 2;             // slow turn 
     else 
 	tspeed = speed;
+#ifdef __PSP__
+    psp_button_full = speed ? psp_button_run_speed : psp_button_walk_speed;
+#endif
     
     // let movement keys cancel each other out
     if (strafe) 
@@ -648,11 +764,12 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
         if (use_analog && psp_smooth)
         {
         }
-        else if (use_analog && joyxmove)
+        else if (use_analog)
         {
-            float rate = G_PSPTurnRate(joyxmove, 1.0f / TICRATE);
+            float rate = G_PSPTurnRate(joyxmove, psp_digital_turn,
+                                       1.0f / TICRATE);
 
-            cmd->angleturn -= (int) (rate / TICRATE * 65536.0f / 360.0f);
+            cmd->angleturn -= lroundf(rate / TICRATE * 65536.0f / 360.0f);
         }
 #else
         if (use_analog && joyxmove)
@@ -699,32 +816,24 @@ void G_BuildTiccmd (ticcmd_t* cmd, int maketic)
             forward -= forwardmove[speed];
     }
 
-#ifdef __PSP__
-    // Both strafe buttons held: the one pressed last wins, instead of the
-    // two cancelling out.
-    if (joybuttons[joybstrafeleft] && joybuttons[joybstraferight])
-    {
-        side += psp_last_strafe < 0 ? -sidemove[speed] : sidemove[speed];
-    }
-    else
-    {
-#endif
+    // On the PSP the strafe buttons are in joystrafemove, below.
     if (gamekeydown[key_strafeleft]
+#ifndef __PSP__
      || joybuttons[joybstrafeleft]
+#endif
      || mousebuttons[mousebstrafeleft])
     {
         side -= sidemove[speed];
     }
 
     if (gamekeydown[key_straferight]
+#ifndef __PSP__
      || joybuttons[joybstraferight]
+#endif
      || mousebuttons[mousebstraferight])
     {
         side += sidemove[speed]; 
     }
-#ifdef __PSP__
-    }
-#endif
 
     if (use_analog && joystrafemove)
     {
@@ -977,6 +1086,9 @@ void G_DoLoadLevel (void)
 
     memset (gamekeydown, 0, sizeof(gamekeydown));
     joyxmove = joyymove = joystrafemove = 0;
+#ifdef __PSP__
+    psp_stick_x = psp_stick_y = 0;
+#endif
     mousex = mousey = 0;
     sendpause = sendsave = paused = false;
     memset(mousearray, 0, sizeof(mousearray));
@@ -992,8 +1104,13 @@ static void SetJoyButtons(unsigned int buttons_mask)
 {
     int i;
 #ifdef __PSP__
-    boolean was_left = joybuttons[joybstrafeleft];
-    boolean was_right = joybuttons[joybstraferight];
+    boolean was[NUM_PSP_PAIRS][2];
+
+    for (i = 0; i < NUM_PSP_PAIRS; ++i)
+    {
+        was[i][0] = joybuttons[*psp_pairs[i][0]];
+        was[i][1] = joybuttons[*psp_pairs[i][1]];
+    }
 #endif
 
     for (i=0; i<MAX_JOY_BUTTONS; ++i)
@@ -1022,13 +1139,14 @@ static void SetJoyButtons(unsigned int buttons_mask)
 #ifdef __PSP__
     // Both new in one event (e.g. held through a level load, which clears
     // joybuttons): keep the previous order.
+    for (i = 0; i < NUM_PSP_PAIRS; ++i)
     {
-        boolean new_left = joybuttons[joybstrafeleft] && !was_left;
-        boolean new_right = joybuttons[joybstraferight] && !was_right;
+        boolean new_first = joybuttons[*psp_pairs[i][0]] && !was[i][0];
+        boolean new_second = joybuttons[*psp_pairs[i][1]] && !was[i][1];
 
-        if (new_left != new_right)
+        if (new_first != new_second)
         {
-            psp_last_strafe = new_left ? -1 : 1;
+            psp_last_dir[i] = new_first ? -1 : 1;
         }
     }
 #endif
@@ -1088,7 +1206,8 @@ boolean G_Responder (event_t* ev)
 	if (ev->type == ev_keydown ||  
 	    (ev->type == ev_mouse && ev->data1) || 
 #ifdef __PSP__
-	    (ev->type == ev_joystick && ev->data7) )   // newly pressed only
+	    (ev->type == ev_joystick                // newly pressed buttons
+	     && (ev->data7 & ~PSP_STICK_MASK)) )    // only, not the stick
 	{
 	    M_StartControlPanel ();
 #else
@@ -1180,9 +1299,15 @@ boolean G_Responder (event_t* ev)
 #else
         SetJoyButtons(ev->data1);
 #endif
+#ifdef __PSP__
+        // G_BuildTiccmd makes the moves from these and the buttons.
+        psp_stick_x = ev->data2;
+        psp_stick_y = ev->data3;
+#else
 	joyxmove = ev->data2; 
 	joyymove = ev->data3; 
         joystrafemove = ev->data4;
+#endif
 	return true;    // eat events 
  
       default: 

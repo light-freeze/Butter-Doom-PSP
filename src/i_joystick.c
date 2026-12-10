@@ -47,7 +47,7 @@ static SDL_Joystick *joystick = NULL;
 // when this is older than PSP_CONTROLS_VERSION.
 // 2: the 2026-11-06 button layout. 3, 4: raise the stick dead zone to the
 // new default (bindings kept). 5: the 2026-11-09 stick defaults (dead zone,
-// turn/edge speeds, edge ramp, precision zone/speed, mouse sensitivity).
+// turn/edge speeds, edge ramp, precision zone/speed).
 // 6: quick save / quick load on D-pad left / right (if those are free).
 // 7: walk/run and strafe unbound by default (only if still on their old
 // defaults, D-pad up / down).
@@ -95,6 +95,11 @@ int psp_precision_speed = PSP_PRECISION_SPEED_DEFAULT;
 int psp_turn_speed = PSP_TURN_SPEED_DEFAULT;
 int psp_edge_speed = PSP_EDGE_SPEED_DEFAULT;
 int psp_edge_ramp = PSP_EDGE_RAMP_DEFAULT;
+int psp_button_start_speed = PSP_BUTTON_START_SPEED_DEFAULT;
+int psp_button_start_tics = PSP_BUTTON_START_TICS_DEFAULT;
+int psp_button_ramp = PSP_BUTTON_RAMP_DEFAULT;
+int psp_button_run_speed = PSP_BUTTON_RUN_SPEED_DEFAULT;
+int psp_button_walk_speed = PSP_BUTTON_WALK_SPEED_DEFAULT;
 int psp_smooth_turn = PSP_SMOOTH_TURN_DEFAULT;
 
 // Deflection treated as full. The user's PSP-1001 reached 128 left and
@@ -121,6 +126,32 @@ static int PSP_NubAxis(int raw)
     }
 
     return v < 0 ? -mag : mag;
+}
+
+// The stick's directions as buttons (PSP_STICK_*): pressed past half the
+// live travel, released below 40%, so one held near the threshold doesn't
+// press over and over. x, y: an event's data2 / data3.
+static int PSP_StickButtons(int x, int y)
+{
+    static int held = 0;
+    int dirs[4] = { -y, y, -x, x };     // up, down, left, right
+    int i;
+
+    for (i = 0; i < 4; ++i)
+    {
+        int bit = 1 << (PSP_STICK_UP + i);
+
+        if (dirs[i] >= FRACUNIT / 2)
+        {
+            held |= bit;
+        }
+        else if (dirs[i] < FRACUNIT * 2 / 5)
+        {
+            held &= ~bit;
+        }
+    }
+
+    return held;
 }
 #endif
 
@@ -564,6 +595,7 @@ void I_UpdateGamepad(void)
                                        joystick_look_dead_zone);
         ev.data6 = GetDirectionalInputGamepad(axis_values);
 #ifdef __PSP__
+        ev.data1 |= PSP_StickButtons(ev.data2, ev.data3);
         ev.data7 = ev.data1 & ~psp_last_buttons;
         psp_last_buttons = ev.data1;
 #undef joystick_x_dead_zone
@@ -577,29 +609,29 @@ void I_UpdateGamepad(void)
 }
 
 #ifdef __PSP__
-int I_PSPNubTurn(int *value)
+int I_PSPReadStick(int *x, int *y)
 {
     SceCtrlData pad;
-    int v;
 
-    if (gamepad == NULL || joystick_x_axis != SDL_CONTROLLER_AXIS_LEFTX)
+    if (gamepad == NULL || joystick_x_axis != SDL_CONTROLLER_AXIS_LEFTX
+     || joystick_y_axis != SDL_CONTROLLER_AXIS_LEFTY)
     {
         return 0;
     }
 
-    if (value == NULL)
+    if (x == NULL)
     {
         return 1;
     }
 
-    if (sceCtrlPeekBufferPositive(&pad, 1) <= 0)
+    *x = *y = 0;
+    if (sceCtrlPeekBufferPositive(&pad, 1) > 0)
     {
-        *value = 0;
-        return 1;
+        *x = PSP_NubAxis(pad.Lx) * (FRACUNIT / 32768);
+        *y = PSP_NubAxis(pad.Ly) * (FRACUNIT / 32768);
+        *x = joystick_x_invert ? -*x : *x;
+        *y = joystick_y_invert ? -*y : *y;
     }
-
-    v = PSP_NubAxis(pad.Lx);
-    *value = joystick_x_invert ? -v : v;
     return 1;
 }
 #endif
@@ -683,15 +715,12 @@ void I_InitJoystick(void)
     }
     else if (psp_controls_version < PSP_CONTROLS_STICK_VERSION)
     {
-        extern int mouseSensitivity;    // the game's menu slider
-
         psp_stick_dead_zone = PSP_STICK_DEAD_ZONE_DEFAULT;
         psp_turn_speed = PSP_TURN_SPEED_DEFAULT;
         psp_edge_speed = PSP_EDGE_SPEED_DEFAULT;
         psp_edge_ramp = PSP_EDGE_RAMP_DEFAULT;
         psp_precision_zone = PSP_PRECISION_ZONE_DEFAULT;
         psp_precision_speed = PSP_PRECISION_SPEED_DEFAULT;
-        mouseSensitivity = PSP_MOUSE_SENSITIVITY_DEFAULT;
     }
     if (psp_controls_version < PSP_CONTROLS_QUICKSAVE_VERSION)
     {
@@ -1068,6 +1097,11 @@ void I_BindJoystickVariables(void)
     M_BindIntVariable("psp_turn_speed",        &psp_turn_speed);
     M_BindIntVariable("psp_edge_speed",        &psp_edge_speed);
     M_BindIntVariable("psp_edge_ramp",         &psp_edge_ramp);
+    M_BindIntVariable("psp_button_start_speed", &psp_button_start_speed);
+    M_BindIntVariable("psp_button_start_tics", &psp_button_start_tics);
+    M_BindIntVariable("psp_button_ramp",       &psp_button_ramp);
+    M_BindIntVariable("psp_button_run_speed",  &psp_button_run_speed);
+    M_BindIntVariable("psp_button_walk_speed", &psp_button_walk_speed);
     M_BindIntVariable("psp_smooth_turn",       &psp_smooth_turn);
 #endif
     M_BindStringVariable("joystick_guid",      &joystick_guid);

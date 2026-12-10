@@ -62,6 +62,7 @@ PSP_EBOOT_PIC1 = NULL
 # the Controls entry and page title, the game picker's heading and titles.
 # Missing ones fall back to text.
 ART_NAMES = doom-bigupper-controls doom-bigupper-controls_caps \
+            doom-bigupper-always-run \
             doom-square-choose-game \
             doom-bigupper-doom doom-bigupper-doom-ii \
             doom-bigupper-tnt doom-bigupper-plutonia

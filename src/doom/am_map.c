@@ -596,15 +596,21 @@ static unsigned int AM_PSPBit(int button)
     return button >= 0 && button < 32 ? 1u << button : 0;
 }
 
+// The buttons bound to automap controls.
+static unsigned int AM_PSPBoundMask(void)
+{
+    return AM_PSPBit(joybmapzoomin) | AM_PSPBit(joybmapzoomout)
+         | AM_PSPBit(joybmapmark) | AM_PSPBit(joybmapclearmark)
+         | AM_PSPBit(joybmapfollow) | AM_PSPBit(joybmapmaxzoom);
+}
+
 unsigned int AM_PSPJoyMask(void)
 {
     if (!automapactive)
     {
         return 0;
     }
-    return AM_PSPBit(joybmapzoomin) | AM_PSPBit(joybmapzoomout)
-         | AM_PSPBit(joybmapmark) | AM_PSPBit(joybmapclearmark)
-         | AM_PSPBit(joybmapfollow) | AM_PSPBit(joybmapmaxzoom);
+    return AM_PSPBoundMask() | (AM_PSPPanning() ? PSP_STICK_MASK : 0);
 }
 
 // Zooming from the zoom buttons (held), so their release stops only that.
@@ -701,8 +707,21 @@ AM_Responder
         if (!followplayer)
         {
             float x = ev->data2 / 32767.0f, y = -ev->data3 / 32767.0f;
-            float m = sqrtf(x * x + y * y);
-            float k = m > 0.0f ? G_PSPStickCurve(m) / m : 0.0f;
+            float m, k;
+            unsigned int bound = AM_PSPBoundMask();
+
+            // Not in a direction bound to an automap control.
+            if (bound & AM_PSPBit(x < 0.0f ? PSP_STICK_LEFT
+                                           : PSP_STICK_RIGHT))
+            {
+                x = 0.0f;
+            }
+            if (bound & AM_PSPBit(y < 0.0f ? PSP_STICK_DOWN : PSP_STICK_UP))
+            {
+                y = 0.0f;
+            }
+            m = sqrtf(x * x + y * y);
+            k = m > 0.0f ? G_PSPStickCurve(m) / m : 0.0f;
 
             m_paninc.x = FixedMul(FTOM(F_PANINC), (fixed_t) (x * k * FRACUNIT));
             m_paninc.y = FixedMul(FTOM(F_PANINC), (fixed_t) (y * k * FRACUNIT));

@@ -855,8 +855,7 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_precision_speed),
 
     //!
-    // Nub turn speeds in degrees per second (times the mouse sensitivity
-    // slider, x1 at 5): psp_turn_speed at full deflection (default 140);
+    // Nub turn speeds in degrees per second: psp_turn_speed at full deflection (default 140);
     // held at the edge, the speed ramps up to psp_edge_speed (default 300,
     // 0 = off) over psp_edge_ramp hundredths of a second (default 30).
     // psp_smooth_turn 1 (the default) turns the view every frame instead
@@ -867,6 +866,20 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_edge_speed),
     CONFIG_VARIABLE_INT(psp_edge_ramp),
     CONFIG_VARIABLE_INT(psp_smooth_turn),
+
+    //!
+    // Turning with buttons, in angleturn units per tic (1280 = 246 degrees
+    // per second): psp_button_start_speed for the first
+    // psp_button_start_tics tics, then a ramp over psp_button_ramp
+    // hundredths of a second to psp_button_run_speed, or
+    // psp_button_walk_speed when not running. Vanilla: 320, 5, 0, 1280, 640.
+    //
+
+    CONFIG_VARIABLE_INT(psp_button_start_speed),
+    CONFIG_VARIABLE_INT(psp_button_start_tics),
+    CONFIG_VARIABLE_INT(psp_button_ramp),
+    CONFIG_VARIABLE_INT(psp_button_run_speed),
+    CONFIG_VARIABLE_INT(psp_button_walk_speed),
 
     //!
     // If non-zero (the default), always run; holding the run button walks.
@@ -1616,6 +1629,16 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(joyb_gamma_down),
 
 #ifdef __PSP__
+    //!
+    // Joystick virtual buttons that move forward / back and turn left /
+    // right (20-23: the analog stick up, down, left, right).
+    //
+
+    CONFIG_VARIABLE_INT(joyb_forward),
+    CONFIG_VARIABLE_INT(joyb_backward),
+    CONFIG_VARIABLE_INT(joyb_turnleft),
+    CONFIG_VARIABLE_INT(joyb_turnright),
+
     //!
     // Joystick virtual button that saves a screenshot (anywhere).
     //
