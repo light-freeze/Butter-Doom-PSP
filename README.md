@@ -15,8 +15,8 @@ Version 1.2.0.
 - Analog stick movement and turning, with a precision zone for fine aiming and a faster turn at the edge of the stick.
 - Every button and analog stick direction can be remapped in-game (Options > Controls). Supports binding to all PSP system buttons except for Home.
 - Taking screenshots, not initially bound to any button.
-- Music from MP3 files, decoded by the PSP's own audio hardware. Songs without an MP3 file play from the WAD, as on an
-  AdLib sound card.
+- Music from MP3 files, decoded by the PSP's own audio hardware. Songs without an MP3 file play from the WAD, as on a
+  Gravis Ultrasound or an AdLib sound card.
 - Suspend and resume support.
 - Sensible default controls. I find existing Doom ports don't have very natural controls. This control scheme maps strafe 
   to the shoulder buttons, and move/turn on thumbstick, which lets you move fluidly. I'm no pro Doom player, but I was
@@ -28,8 +28,8 @@ Version 1.2.0.
   PSP-2000, PSP-3000 and PSP Go, which get the extra RAM.
 - Your own copy of the game data (the WAD files). **No game data is included.** The Steam/GOG releases of
   Ultimate Doom, Doom II and Final Doom contain them.
-- Optionally, MP3's of the music files. Without them the game plays the WAD's own music with an emulated AdLib card,
-  which takes some processor time. The PSP supports native MP3 decoding on the media engine processor, so
+- Optionally, MP3's of the music files. Without them the game plays the WAD's own music as a Gravis Ultrasound or
+  AdLib card would, which takes some processor time. The PSP supports native MP3 decoding on the media engine processor, so
   MP3 music is the fastest choice. You must furnish your own MP3 files, look at the Music Files section for a list
   of file names to use. I suggest music packs made with the Roland SC-55 sound module, which provides the most authentic
   recreation of Doom's music.
@@ -53,7 +53,7 @@ Version 1.2.0.
      unmodified; © id Software. The Doom tile runs it when `doom.wad` isn't there. Its saves and music share the
      `doom` folders. Add-on WADs can't be loaded over the shareware version.
 
-3. Add the music files (optional: songs without one play as AdLib music). **No MP3 files are included**: you need your
+3. Add the music files (optional: songs without one play from the WAD). **No MP3 files are included**: you need your
    own recordings of the soundtracks as MP3 files, named and placed as listed below.
 4. Start **Butter Doom** from the XMB's Game menu.
 
@@ -107,20 +107,29 @@ with the same 35 names as Doom II.
 ## Music
 
 The music in Doom's WAD files is a score, not a recording. Butter Doom plays a recording of each song if you add a
-music pack; any song without one is played from the WAD by an emulated AdLib (OPL2) sound card, as on many PCs of the
-time. That takes roughly 6% of the PSP's processor.
+music pack; any song without one is played from the WAD, in one of two ways:
 
-To hear the AdLib music even where you have MP3 files, turn on **Options > Sound Volume > Force AdLib**. The current
-song starts again when you change it.
+- **Gravis Ultrasound**: with recorded instruments, as on the Gravis Ultrasound card. The release includes a
+  set of instrument files (patches) in `ms0:/PSP/GAME/DOOM/ultrasound/`. It uses up to 1.5 MB of memory.
+- **AdLib**: synthesized, as on the AdLib and Sound Blaster cards of many PCs of the time. It takes over when there are
+  no Ultrasound patches or not enough memory for a song's, and for custom WADs' songs in MIDI format.
+
+**Options > Sound Volume > Music** chooses what comes first: MP3, Gravis or AdLib. The current song starts again when
+you change it.
+
+The `ultrasound` folder holds GF1 patch files (`.pat`). Other sets work too: with a `map.txt` in the folder, in the
+format of the WAD's `DMXGUS` lump, the game uses that; without one it expects the original Gravis file names
+(`acpiano.pat` and so on).
 
 The files and folders are listed under [Music files](#music-files) in the installation steps.
 
 - **Use MP3.** MP3 files are decoded by the PSP's media hardware and cost almost no CPU. `.ogg` and `.flac` also
   play, but are decoded in software and can slow the game down.
 - **Custom WADs** look in `music/<wad name>/` first, then in their base game's folder. A custom WAD's own songs
-  without a file play as AdLib music.
+  without a file play from the WAD.
 
-The game picker plays each game's title track while it is highlighted (MP3 files only).
+The game picker plays a track of each game while it is highlighted, as MP3, Gravis or AdLib music like in
+the game, following the same setting.
 
 ## The game picker
 
@@ -223,7 +232,7 @@ step up as well, set the start time to 0.14 and the ramp time to 0.
 
 ## Settings
 
-Most settings are in the menus. A few more are in `default.cfg` in the game folder (created on the first run):
+Most settings are in the menus. A few more are in `chocolate-doom.cfg` in the game folder (created on the first run):
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -232,8 +241,14 @@ Most settings are in the menus. A few more are in `default.cfg` in the game fold
 | `aspect_ratio_correct` | 1 | 0: stretch the 4:3 picture to the full screen width. |
 | `smooth_pixel_scaling` | 1 | 0: sharp (unfiltered) scaling of the menus and status bar. |
 | `vanilla_savegame_limit` | 0 | 1: stop with an error, as the original did, when a save is larger than its limit. Off because Freedoom's larger maps can exceed it. |
+| `psp_ultrasound_rate` | 22050 | 44100: the Ultrasound music at twice the sample rate, for twice the processor time. |
 
 Sound effect and music volumes are stored per game in `settings/<game>.cfg`; everything else is shared.
+
+## Cheats
+
+**Options > Cheats** lists Doom's classic cheat codes; Cross uses the selected one. For **Warp to level** and **Change
+music**, choose the level or song with left and right first. As in the original, most don't work in Nightmare.
 
 ## Files
 
@@ -244,9 +259,10 @@ Everything lives in `ms0:/PSP/GAME/DOOM/`:
 | `EBOOT.PBP` | The game |
 | `*.wad` | Game data (`doom1.wad` comes with the release) |
 | `music/<game>/` | Music packs |
+| `ultrasound/` | Instruments for the Gravis Ultrasound music |
 | `saves/<game>/` | Saved games |
 | `settings/<game>.cfg` | Per-game volumes |
-| `default.cfg` | Controls and other settings |
+| `default.cfg`, `chocolate-doom.cfg` | Controls and other settings |
 | `launcher/` | Optional tile pictures |
 | `screenshots/` | Screenshots |
 | `last_game.txt` | The last game chosen on the picker |
@@ -270,7 +286,8 @@ SDL2_mixer packages:
 ```
 
 `release` needs the unmodified shareware v1.9 `doom1.wad` (its checksum is verified) at `../assets/DOOM1.WAD`, or give
-its path with `SHAREWARE_WAD=<path>`. No WAD files are kept in the repository.
+its path with `SHAREWARE_WAD=<path>`, and the Ultrasound patches in `../assets/ultrasound`, or `ULTRASOUND_DIR=<path>`.
+Neither is kept in the repository.
 
 `build.ps1` runs the same build in WSL from Windows. The version number is `BUTTER_VERSION` in the `Makefile`.
 
@@ -287,10 +304,13 @@ available at: https://github.com/light-freeze/Butter-Doom-PSP
 - [SDL2](https://www.libsdl.org/), SDL2_mixer, libpng, zlib, libogg/libvorbis, libmodplug and the
   [pspdev](https://github.com/pspdev) PSP SDK.
 
-The release also contains game data that isn't covered by the GPL:
+The release also contains data that isn't covered by the GPL:
 
 - `doom1.wad`: the Doom shareware version 1.9, © id Software, distributed unmodified under id Software's agreement
   in `DOOM1-LICENSE.txt`. You may give copies of it to others, but not charge for them.
+- `ultrasound/`: the Ultrasound instruments are Eric A. Welsh's **EAWPATS** patch set, converted to smaller files and
+  without its pistol sound, on the terms in `ultrasound/EAWPATS-LICENSE.txt`. Give credit if you use them; they are
+  not to be sold.
 
 DOOM is a registered trademark of id Software LLC, a ZeniMax Media company. Butter Doom is not affiliated with or
 endorsed by id Software, ZeniMax or Bethesda. The full games (The Ultimate Doom, Doom II, Final Doom) need your own

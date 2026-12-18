@@ -625,6 +625,19 @@ boolean AM_PSPPanning(void)
 }
 #endif
 
+#ifdef __PSP__
+// The IDDT cheat from the Cheats menu: 0 off, 1 the full map, 2 things too.
+// next: switch to the next one, as typing it does.
+int AM_PSPMapCheat(boolean next)
+{
+    if (next)
+    {
+        cheating = (cheating + 1) % 3;
+    }
+    return cheating;
+}
+#endif
+
 //
 // Handle events (user inputs) in automap mode
 //

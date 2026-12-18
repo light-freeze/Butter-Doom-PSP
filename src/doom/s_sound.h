@@ -71,7 +71,7 @@ boolean S_MusicPlaying(void);
 void S_StopMusic(void);
 
 #ifdef __PSP__
-// Start the current song again, after psp_force_midi changed.
+// Start the current song again, after psp_music_type changed.
 void S_PSPRestartMusic(void);
 #endif
 

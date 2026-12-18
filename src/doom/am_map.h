@@ -37,6 +37,7 @@ unsigned int AM_PSPJoyMask(void);
 // True while the automap is up with follow mode off: the stick pans the
 // map, and its directions don't act in the game (AM_PSPJoyMask has them).
 boolean AM_PSPPanning(void);
+int AM_PSPMapCheat(boolean next);
 #endif
 
 // Called by main loop.

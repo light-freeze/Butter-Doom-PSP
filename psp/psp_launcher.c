@@ -37,10 +37,18 @@
 #include <pspge.h>
 #include <pspkernel.h>
 
+#include "config.h"
+
 #include "psp_art.h"
+#include "psp_gus.h"
 #include "psp_launcher.h"
 #include "psp_mp3music.h"
 #include "psp_platform.h"
+
+typedef struct
+{
+    int pos, len;           // in the WAD file; len 0: absent
+} lump_t;
 
 typedef struct
 {
@@ -53,6 +61,9 @@ typedef struct
     const char *file;       // the file the tile runs (iwad or shareware)
     int present;
     char music_path[192];   // its music pack .mp3 (absolute), or ""
+    lump_t song;            // music, for when there is no .mp3
+    lump_t gus_map;         // DMXGUS
+    lump_t genmidi;
 } game_t;
 
 // The Doom tile falls back to the shareware doom1.wad, which shares Doom's
@@ -83,6 +94,7 @@ static int IsGameFile(int i, const char *name)
 
 // The last game chosen, so the cursor starts there next time.
 #define LAST_GAME_FILE "last_game.txt"
+#define EXTRA_CONFIG PROGRAM_PREFIX "doom.cfg"     // d_main.c
 
 #define SCREEN_W    480
 #define SCREEN_H    272
@@ -309,6 +321,41 @@ static unsigned char *WadRead(wad_t *wad, const char *name, int *size)
     }
 
     return NULL;
+}
+
+// Where the named lump is.
+static lump_t WadFind(const wad_t *wad, const char *name)
+{
+    lump_t lump = {0, 0};
+    int i;
+
+    for (i = wad->numlumps - 1; i >= 0; --i)
+    {
+        const unsigned char *d = wad->dir + i * 16;
+
+        if (strncasecmp((const char *) d + 8, name, 8) == 0)
+        {
+            lump.pos = ReadLE32(d);
+            lump.len = ReadLE32(d + 4);
+            break;
+        }
+    }
+    return lump;
+}
+
+// A lump found by WadFind, malloc'd, or NULL.
+static unsigned char *ReadLump(FILE *f, lump_t lump)
+{
+    unsigned char *buf = lump.len > 0 ? malloc(lump.len) : NULL;
+
+    if (buf != NULL
+     && (fseek(f, lump.pos, SEEK_SET) != 0
+      || fread(buf, 1, lump.len, f) != (size_t) lump.len))
+    {
+        free(buf);
+        buf = NULL;
+    }
+    return buf;
 }
 
 static int ReadPalette(wad_t *wad, pixel32 *pal)
@@ -1440,6 +1487,14 @@ static void FindMusic(int i, wad_t *wad)
     unsigned char *lump;
     int size, n;
 
+    games[i].song = WadFind(wad, games[i].music);
+    games[i].gus_map = WadFind(wad, "DMXGUSC");
+    if (games[i].gus_map.len <= 0)
+    {
+        games[i].gus_map = WadFind(wad, "DMXGUS");
+    }
+    games[i].genmidi = WadFind(wad, "GENMIDI");
+
     lump = WadRead(wad, games[i].music, &size);
     if (lump != NULL)
     {
@@ -1485,43 +1540,215 @@ static void FindMusic(int i, wad_t *wad)
 
 }
 
-// music_volume or sfx_volume (0-15) as the game will play it: from its own
-// settings/<game>.cfg (m_config.c), else Doom's default.
-static int ReadVolume(int game, const char *name)
+// A number from a config file, or def if it isn't there or out of range.
+static int ReadSetting(const char *path, const char *name, int min, int max,
+                       int def)
 {
-    char line[128], key[32], path[64];
-    int vol = 8;    // Doom's default for both
-    FILE *f;
+    char line[128], key[32];
+    FILE *f = fopen(path, "r");
 
-    if (game < 0)
-    {
-        return vol;
-    }
-    snprintf(path, sizeof(path), "settings/%s.cfg", games[game].name);
-    f = fopen(path, "r");
     if (f == NULL)
     {
-        return vol;
+        return def;
     }
     while (fgets(line, sizeof(line), f) != NULL)
     {
         int v;
 
         if (sscanf(line, "%31s %d", key, &v) == 2
-         && strcmp(key, name) == 0 && v >= 0 && v <= 15)
+         && strcmp(key, name) == 0 && v >= min && v <= max)
         {
-            vol = v;
+            def = v;
         }
     }
     fclose(f);
-    return vol;
+    return def;
+}
+
+// music_volume or sfx_volume (0-15) as the game will play it: from its own
+// settings/<game>.cfg (m_config.c), else Doom's default for both, 8.
+static int ReadVolume(int game, const char *name)
+{
+    char path[64];
+
+    if (game < 0)
+    {
+        return 8;
+    }
+    snprintf(path, sizeof(path), "settings/%s.cfg", games[game].name);
+    return ReadSetting(path, name, 0, 15, 8);
+}
+
+//
+// The highlighted game's music, as in the game (i_sound.c PSPRegisterSong):
+// what Options > Sound > Music chose if it can play it, else its MP3 file,
+// else the WAD's song on the Ultrasound patches, else on the AdLib.
+//
+
+static const music_module_t *song_module;       // playing a WAD's song
+static int song_game;
+static int music_type;
+static int gus_ready, opl_ready, mp3_used;
+static void *song_handle;
+static unsigned char *song_data, *song_genmidi;
+
+static void StopWadSong(void)
+{
+    if (song_module != NULL)
+    {
+        song_module->StopSong();
+        song_module->UnRegisterSong(song_handle);
+        song_module = NULL;
+    }
+    free(song_data);
+    song_data = NULL;
+}
+
+static int PlayGus(FILE *f, int game, int volume)
+{
+    unsigned char *map;
+
+    if (!PSPGus_Available())
+    {
+        return 0;
+    }
+
+    map = ReadLump(f, games[game].gus_map);
+    PSPGus_SetMap((const char *) map, map != NULL ? games[game].gus_map.len
+                                                  : 0);
+    if (!gus_ready)
+    {
+        gus_ready = music_psp_gus_module.Init();
+    }
+    PSPGus_SetMap(NULL, 0);
+    free(map);
+
+    if (!gus_ready
+     || music_psp_gus_module.RegisterSong(song_data,
+                                          games[game].song.len) == NULL)
+    {
+        return 0;
+    }
+    song_handle = song_data;
+    song_module = &music_psp_gus_module;
+    music_psp_gus_module.SetMusicVolume(volume);
+    music_psp_gus_module.PlaySong(song_data, 1);
+    return 1;
+}
+
+static void PlayAdlib(FILE *f, int game, int volume)
+{
+    unsigned char *genmidi = ReadLump(f, games[game].genmidi);
+
+    if (genmidi == NULL)
+    {
+        return;
+    }
+    I_PSPSetGenmidi(genmidi);
+    free(song_genmidi);
+    song_genmidi = genmidi;
+    if (!opl_ready)
+    {
+        opl_ready = music_opl_module.Init();
+    }
+    if (!opl_ready)
+    {
+        return;
+    }
+
+    song_handle = music_opl_module.RegisterSong(song_data,
+                                                games[game].song.len);
+    if (song_handle != NULL)
+    {
+        song_module = &music_opl_module;
+        music_opl_module.SetMusicVolume(volume);
+        music_opl_module.PlaySong(song_handle, 1);
+    }
+}
+
+// The game's own song on the Ultrasound or the AdLib. Returns 0 if it can't.
+static int PlayWadSong(int game, int type)
+{
+    int volume = ReadVolume(game, "music_volume") * 8;
+    FILE *f = games[game].present ? fopen(games[game].file, "rb") : NULL;
+
+    if (f == NULL)
+    {
+        return 0;
+    }
+    StopWadSong();
+    song_game = game;
+    song_data = ReadLump(f, games[game].song);
+    if (song_data != NULL)
+    {
+        if (type == PSP_MUSIC_ULTRASOUND)
+        {
+            PlayGus(f, game, volume);
+        }
+        else
+        {
+            PlayAdlib(f, game, volume);
+        }
+    }
+    fclose(f);
+    return song_module != NULL;
 }
 
 static void PlayMusic(int selected)
 {
-    PSPMp3_PreviewPlay(selected >= 0 && games[selected].music_path[0]
-                       ? games[selected].music_path : NULL,
-                       ReadVolume(selected, "music_volume") * 8);
+    const char *mp3 = selected >= 0 && games[selected].music_path[0]
+                    ? games[selected].music_path : NULL;
+
+    StopWadSong();
+    if (selected >= 0 && music_type != PSP_MUSIC_MP3
+     && PlayWadSong(selected, music_type))
+    {
+        mp3 = NULL;
+    }
+    if (mp3 != NULL || mp3_used)
+    {
+        mp3_used = 1;
+        PSPMp3_PreviewPlay(mp3, ReadVolume(selected, "music_volume") * 8);
+    }
+    if (mp3 == NULL && song_module == NULL && selected >= 0
+     && !PlayWadSong(selected, PSP_MUSIC_ULTRASOUND))
+    {
+        PlayWadSong(selected, PSP_MUSIC_ADLIB);
+    }
+}
+
+// Every frame: the Ultrasound patches load meanwhile, so only later may it
+// turn out that they can't play the song.
+static void CheckMusic(void)
+{
+    if (song_module == &music_psp_gus_module && PSPGus_Failed())
+    {
+        PlayWadSong(song_game, PSP_MUSIC_ADLIB);
+    }
+}
+
+// Before the engine starts: everything as if it had never run, and its
+// memory free.
+static void EndMusic(void)
+{
+    StopWadSong();
+    if (gus_ready)
+    {
+        music_psp_gus_module.Shutdown();
+        gus_ready = 0;
+    }
+    if (opl_ready)
+    {
+        music_opl_module.Shutdown();
+        opl_ready = 0;
+    }
+    I_PSPSetGenmidi(NULL);
+    free(song_genmidi);
+    song_genmidi = NULL;
+    if (mp3_used)
+    {
+        PSPMp3_PreviewEnd();
+    }
 }
 
 static void LoadArt(int i)
@@ -2109,6 +2336,10 @@ const char *PSP_ChooseGame(void)
     DrawScreen(selected, any);
 
     // The highlighted game's track (games[].music).
+    music_type = ReadSetting(EXTRA_CONFIG, "psp_music_type", 0,
+                             PSP_NUM_MUSIC_TYPES - 1, PSP_MUSIC_MP3);
+    psp_ultrasound_rate = ReadSetting(EXTRA_CONFIG, "psp_ultrasound_rate",
+                                      1, 44100, psp_ultrasound_rate);
     PlayMusic(selected);
     StartSounds(selected);
 
@@ -2126,6 +2357,7 @@ const char *PSP_ChooseGame(void)
         int stick, stick_dir = 0;
 
         sceDisplayWaitVblankStart();
+        CheckMusic();
         sceCtrlReadBufferPositive(&pad, 1);
         pressed = pad.Buttons & ~prev;
         prev = pad.Buttons;
@@ -2236,7 +2468,7 @@ start:
     Show();
 
     StopSounds();           // lets the selection sound finish
-    PSPMp3_PreviewEnd();
+    EndMusic();
     FreeArt();
 
     return chosen;

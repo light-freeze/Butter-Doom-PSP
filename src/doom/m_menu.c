@@ -76,7 +76,8 @@
 // Freedoom (user, 2026-12-17): its Always Run picture sits 2 px higher and
 // Controls 1 px (the skull follows), and On/Off goes 16 px further right: Freedoom's M_MSGON/M_MSGOFF
 // have a left offset of 20 (Doom's 0), so they ran into "Always Run".
-#define PSP_FREEDOOM_RUN_RAISE (gamevariant == freedoom ? 2 : 0)
+// Doom's Always Run sits 1 px higher (user, 2026-12-18).
+#define PSP_RUN_RAISE (gamevariant == freedoom ? 2 : 1)
 #define PSP_FREEDOOM_CONTROLS_RAISE (gamevariant == freedoom ? 1 : 0)
 #define PSP_FREEDOOM_ONOFF_NUDGE (gamevariant == freedoom ? 16 : 0)
 
@@ -86,10 +87,16 @@ static boolean psp_no_screensize;
 
 // The Options entry and the Controls page title (M_Init), or NULL.
 #include "psp_art.h"
+#include "psp_gus.h"
 #include "am_map.h"
+#include "st_stuff.h"
 static patch_t *psp_controls_patch;
 static patch_t *psp_alwaysrun_patch;
 static patch_t *psp_controls_title_patch;
+static patch_t *psp_sound_patch;        // in place of M_SVOL, entry and title
+static patch_t *psp_cheats_patch;       // entry and title
+static patch_t *psp_music_patch;        // Sound > Music, and its choices
+static patch_t *psp_music_type_patch[PSP_NUM_MUSIC_TYPES];
 static patch_t *psp_help_title_patch;   // Read This! page title
 
 // Shareware: Read This! is HELP2 then the controls page (M_Init).
@@ -281,7 +288,8 @@ static void M_Sound(int choice);
 #ifdef __PSP__
 static void M_PSPControls(int choice);
 static void M_PSPAlwaysRun(int choice);
-static void M_PSPForceAdlib(int choice);
+static void M_PSPCheats(int choice);
+static void M_PSPMusicType(int choice);
 static boolean M_PSPControlsResponder(event_t *ev);
 static void M_PSPWriteTextScaled(int x, int y, const char *string, int scale);
 #endif
@@ -438,6 +446,7 @@ enum
     soundvol,
 #ifdef __PSP__
     psp_controls,
+    psp_cheats,
 #endif
     opt_end
 } options_e;
@@ -457,7 +466,8 @@ menuitem_t OptionsMenu[]=
 #endif
     {1,"M_SVOL",	M_Sound,'s'}
 #ifdef __PSP__
-    ,{1,"",	M_PSPControls,'c'}   // drawn as text in M_DrawOptions
+    ,{1,"",	M_PSPControls,'c'},  // drawn as text in M_DrawOptions
+    {1,"",	M_PSPCheats,'h'}     // likewise
 #endif
 };
 
@@ -526,7 +536,7 @@ enum
     music_vol,
     sfx_empty2,
 #ifdef __PSP__
-    psp_forceadlib,
+    psp_musictype,
 #endif
     sound_end
 } sound_e;
@@ -538,7 +548,7 @@ menuitem_t SoundMenu[]=
     {2,"M_MUSVOL",M_MusicVol,'m'},
     {-1,"",0,'\0'}
 #ifdef __PSP__
-    ,{1,"",M_PSPForceAdlib,'a'}     // drawn as text in M_DrawSound
+    ,{1,"",M_PSPMusicType,'t'}      // drawn as text in M_DrawSound
 #endif
 };
 
@@ -1203,6 +1213,14 @@ void M_DrawReadThisCommercial(void)
 //
 void M_DrawSound(void)
 {
+#ifdef __PSP__
+    if (psp_sound_patch != NULL)
+    {
+        V_DrawPatchDirect(160 - SHORT(psp_sound_patch->width) / 2, 38,
+                          psp_sound_patch);
+    }
+    else
+#endif
     V_DrawPatchDirect (60, 38, W_CacheLumpName(DEH_String("M_SVOL"), PU_CACHE));
 
     M_DrawThermo(SoundDef.x,SoundDef.y+LINEHEIGHT*(sfx_vol+1),
@@ -1212,16 +1230,42 @@ void M_DrawSound(void)
 		 16,musicVolume);
 
 #ifdef __PSP__
-    // As "Always Run:" in M_DrawOptions.
+    // As "Always Run" in M_DrawOptions, then what plays it.
     {
-        const char *text = "FORCE ADLIB:";
-        int y = SoundDef.y + LINEHEIGHT * psp_forceadlib;
+        const char *text = "MUSIC:";
+        int type = psp_music_type == PSP_MUSIC_ADLIB
+                || psp_music_type == PSP_MUSIC_ULTRASOUND ? psp_music_type
+                                                          : PSP_MUSIC_MP3;
+        int x = SoundDef.x;
+        int y = SoundDef.y + LINEHEIGHT * psp_musictype
+              + PSP_CONTROLS_ENTRY_DROP;
 
-        M_PSPWriteTextScaled(SoundDef.x, y + 1 + PSP_CONTROLS_ENTRY_DROP,
-                             text, 2);
-        V_DrawPatchDirect(SoundDef.x + M_StringWidth(text) * 2 + 2, y,
-                          W_CacheLumpName(DEH_String(
-                              psp_force_midi ? "M_MSGON" : "M_MSGOFF"), PU_CACHE));
+        if (psp_music_patch != NULL)
+        {
+            // (Doom's picture has 2 empty columns at its end.)
+            y -= PSP_FREEDOOM_CONTROLS_RAISE;
+            V_DrawPatchDirect(x, y, psp_music_patch);
+            x += SHORT(psp_music_patch->width)
+               + (gamevariant == freedoom ? 6 : 4);
+        }
+        else
+        {
+            M_PSPWriteTextScaled(x, y + 1, text, 2);
+            x += M_StringWidth(text) * 2 + 8;
+        }
+        if (psp_music_type_patch[type] != NULL)
+        {
+            // Doom's are 12 px tall: on the baseline of the 15 px "Music:".
+            V_DrawPatchDirect(x, y + (gamevariant == freedoom ? 0 : 3),
+                              psp_music_type_patch[type]);
+        }
+        else
+        {
+            M_PSPWriteTextScaled(x, y + 1,
+                                 type == PSP_MUSIC_ADLIB ? "ADLIB" :
+                                 type == PSP_MUSIC_ULTRASOUND ? "GRAVIS"
+                                                              : "MP3", 2);
+        }
     }
 #endif
 }
@@ -1389,7 +1433,7 @@ void M_DrawOptions(void)
         if (psp_alwaysrun_patch != NULL)
         {
             V_DrawPatchDirect(x, y + PSP_CONTROLS_ENTRY_DROP
-                                   - PSP_FREEDOOM_RUN_RAISE,
+                                   - PSP_RUN_RAISE,
                               psp_alwaysrun_patch);
             x += SHORT(psp_alwaysrun_patch->width) + 6;    // no colon
             x += PSP_FREEDOOM_ONOFF_NUDGE;
@@ -1422,6 +1466,31 @@ void M_DrawOptions(void)
                                  y + 1 + PSP_CONTROLS_ENTRY_DROP,
                                  "CONTROLS", 2);
         }
+    }
+
+    {
+        int y = OptionsDef.y + LINEHEIGHT * (psp_cheats
+                                             - (psp_no_screensize ? 2 : 0))
+              + PSP_CONTROLS_ENTRY_DROP;
+
+        if (psp_cheats_patch != NULL)
+        {
+            V_DrawPatchDirect(OptionsDef.x, y - PSP_FREEDOOM_CONTROLS_RAISE,
+                              psp_cheats_patch);
+        }
+        else
+        {
+            M_PSPWriteTextScaled(OptionsDef.x, y + 1, "CHEATS", 2);
+        }
+    }
+
+    // (M_Init clears the entry's own picture for this one.)
+    if (psp_sound_patch != NULL)
+    {
+        V_DrawPatchDirect(OptionsDef.x,
+                          OptionsDef.y + LINEHEIGHT * (soundvol
+                              - (psp_no_screensize ? 2 : 0)),
+                          psp_sound_patch);
     }
 #endif
 
@@ -2001,10 +2070,15 @@ static void M_PSPAlwaysRun(int choice)
     M_SaveDefaults();       // leaving with HOME doesn't
 }
 
-// Sound Volume: the WAD's own music even when there are MP3 files.
-static void M_PSPForceAdlib(int choice)
+// Sound Volume: what plays the music, if it can. The Ultrasound is left out
+// without its patches.
+static void M_PSPMusicType(int choice)
 {
-    psp_force_midi = !psp_force_midi;
+    psp_music_type = (psp_music_type + 1) % PSP_NUM_MUSIC_TYPES;
+    if (psp_music_type == PSP_MUSIC_ULTRASOUND && !PSPGus_Available())
+    {
+        psp_music_type = PSP_MUSIC_ADLIB;
+    }
     S_PSPRestartMusic();
     M_SaveDefaults();
 }
@@ -2521,6 +2595,335 @@ static void M_DrawPSPControls(void)
         const char *hint = "{S} unbind";
 
         M_WriteText(160 - M_StringWidth(hint) / 2, 157, hint);
+    }
+}
+
+//
+// Options > Cheats: Doom's cheat codes as a list. They go through the code
+// that handles the typed ones, so they do and say the same.
+//
+
+typedef struct
+{
+    const char *label;
+    const char *code;
+    cheatseq_t *cheat;
+} psp_cheat_t;
+
+enum
+{
+    PSP_CHEAT_GOD,
+    PSP_CHEAT_KFA,
+    PSP_CHEAT_FA,
+    PSP_CHEAT_NOCLIP,
+    PSP_CHEAT_CHOPPERS,
+    PSP_CHEAT_MAP,
+    PSP_CHEAT_POWERS,           // six, in powertype_t's order
+    PSP_CHEAT_LEVEL = PSP_CHEAT_POWERS + 6,
+    PSP_CHEAT_MUSIC,
+    PSP_CHEAT_POSITION,
+    PSP_NUM_CHEATS
+};
+
+static const psp_cheat_t psp_cheat_list[PSP_NUM_CHEATS] =
+{
+    {"GOD MODE",             "IDDQD",      &cheat_god},
+    {"WEAPONS, AMMO, KEYS",  "IDKFA",      &cheat_ammo},
+    {"WEAPONS, AMMO",        "IDFA",       &cheat_ammonokey},
+    {"WALK THROUGH WALLS",   "IDCLIP",     &cheat_commercial_noclip},
+    {"CHAINSAW",             "IDCHOPPERS", &cheat_choppers},
+    {"FULL AUTOMAP",         "IDDT",       NULL},
+    {"INVULNERABILITY",      "IDBEHOLDV",  &cheat_powerup[0]},
+    {"BERSERK STRENGTH",     "IDBEHOLDS",  &cheat_powerup[1]},
+    {"PARTIAL INVISIBILITY", "IDBEHOLDI",  &cheat_powerup[2]},
+    {"RADIATION SUIT",       "IDBEHOLDR",  &cheat_powerup[3]},
+    {"COMPUTER MAP",         "IDBEHOLDA",  &cheat_powerup[4]},
+    {"LIGHT AMPLIFICATION",  "IDBEHOLDL",  &cheat_powerup[5]},
+    {"WARP TO LEVEL",        "IDCLEV",     NULL},
+    {"CHANGE MUSIC",         "IDMUS",      NULL},
+    {"SHOW COORDINATES",     "IDMYPOS",    &cheat_mypos},
+};
+
+static void M_DrawPSPCheats(void);
+static void M_PSPCheatSelect(int choice);
+static void M_PSPCheatLevel(int choice);
+static void M_PSPCheatMusic(int choice);
+
+static menuitem_t PSPCheatsMenu[PSP_NUM_CHEATS] =
+{
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    {1, "", M_PSPCheatSelect, 0},
+    // Left / right choose; Cross does it (M_Responder).
+    {2, "", M_PSPCheatLevel, 0},            // PSP_CHEAT_LEVEL
+    {2, "", M_PSPCheatMusic, 0},            // PSP_CHEAT_MUSIC
+    {1, "", M_PSPCheatSelect, 0},
+};
+
+#define PSP_CHEATS_X        44      // what it does
+#define PSP_CHEATS_CODE_X   190     // the code
+#define PSP_CHEATS_VALUE_X  316     // right end of its state
+
+static menu_t PSPCheatsDef =
+{
+    PSP_NUM_CHEATS,
+    &OptionsDef,
+    PSPCheatsMenu,
+    M_DrawPSPCheats,
+    PSP_CHEATS_X, PSP_CONTROLS_TOP,
+    0
+};
+
+static int psp_cheats_scroll;
+static int psp_cheat_episode = 1, psp_cheat_map = 1;
+static int psp_cheat_music;             // index into S_music, 0: none yet
+
+static void M_PSPCheatLevelName(char *name, int episode, int map)
+{
+    if (gamemode == commercial)
+    {
+        M_snprintf(name, 9, "MAP%02d", map);
+    }
+    else
+    {
+        M_snprintf(name, 9, "E%dM%d", episode, map);
+    }
+}
+
+// The next (choice 1) or previous level the WAD has.
+static void M_PSPCheatLevel(int choice)
+{
+    int maps = gamemode == commercial ? 32 : 9;
+    int count = gamemode == commercial ? maps : 4 * maps;
+    int n = (psp_cheat_episode - 1) * maps + psp_cheat_map - 1;
+    int i;
+
+    for (i = 0; i < count; ++i)
+    {
+        char name[9];
+
+        n = (n + (choice ? 1 : count - 1)) % count;
+        M_PSPCheatLevelName(name, n / maps + 1, n % maps + 1);
+        if (W_CheckNumForName(name) >= 0)
+        {
+            psp_cheat_episode = n / maps + 1;
+            psp_cheat_map = n % maps + 1;
+            return;
+        }
+    }
+}
+
+// The next (choice 1) or previous song the WAD has.
+static void M_PSPCheatMusic(int choice)
+{
+    int first = gamemode == commercial ? mus_runnin : mus_e1m1;
+    int count = (gamemode == commercial ? mus_dm2int : mus_introa)
+              - first + 1;
+    int n = psp_cheat_music - first;
+    int i;
+
+    for (i = 0; i < count; ++i)
+    {
+        char name[9];
+
+        n = (n + (choice ? 1 : count - 1)) % count;
+        M_snprintf(name, sizeof(name), "D_%s",
+                   DEH_String(S_music[first + n].name));
+        if (W_CheckNumForName(name) >= 0)
+        {
+            psp_cheat_music = first + n;
+            return;
+        }
+    }
+}
+
+static void M_PSPCheats(int choice)
+{
+    // Start at the level being played, and at the first song.
+    if (usergame)
+    {
+        psp_cheat_episode = gamemode == commercial ? 1 : gameepisode;
+        psp_cheat_map = gamemap;
+    }
+    if (psp_cheat_music == 0)
+    {
+        psp_cheat_music = gamemode == commercial ? mus_runnin : mus_e1m1;
+    }
+    M_SetupNextMenu(&PSPCheatsDef);
+}
+
+static void M_PSPCheatSelect(int choice)
+{
+    player_t *player = &players[consoleplayer];
+    cheatseq_t *cheat = psp_cheat_list[choice].cheat;
+    event_t ev;
+    int i;
+
+    if (choice == PSP_CHEAT_LEVEL)
+    {
+        // A new game there, at the current game's skill.
+        G_DeferedInitNew(usergame ? gameskill : sk_medium,
+                         psp_cheat_episode, psp_cheat_map);
+        psp_loaded_slot = -1;
+        M_ClearMenus();
+        return;
+    }
+    if (choice == PSP_CHEAT_MUSIC)
+    {
+        S_ChangeMusic(psp_cheat_music, 1);
+        return;
+    }
+
+    if (!usergame || gamestate != GS_LEVEL
+     || player->playerstate != PST_LIVE)
+    {
+        M_StartMessage("you have to be playing a level\n"
+                       "to use this cheat!\n\n" PRESSKEY, NULL, false);
+        return;
+    }
+    if (gameskill == sk_nightmare && choice != PSP_CHEAT_MAP)
+    {
+        M_StartMessage("this cheat doesn't work\nin nightmare!\n\n" PRESSKEY,
+                       NULL, false);
+        return;
+    }
+
+    if (choice == PSP_CHEAT_MAP)
+    {
+        AM_PSPMapCheat(true);
+        return;
+    }
+    if (choice == PSP_CHEAT_NOCLIP && logical_gamemission == doom)
+    {
+        cheat = &cheat_noclip;
+    }
+
+    // Type it. The 0 ends any code begun before.
+    memset(&ev, 0, sizeof(ev));
+    ev.type = ev_keydown;
+    ST_Responder(&ev);
+    for (i = 0; cheat->sequence[i] != '\0'; ++i)
+    {
+        ev.data1 = ev.data2 = cheat->sequence[i];
+        ST_Responder(&ev);
+    }
+
+    // Its message shows even with messages off.
+    message_dontfuckwithme = true;
+}
+
+static void M_PSPCheatsRow(int row, int y)
+{
+    const player_t *player = &players[consoleplayer];
+    const char *code = psp_cheat_list[row].code;
+    const char *value = "";
+    char text[16];
+    int on = -1;
+
+    if (row == PSP_CHEAT_NOCLIP && logical_gamemission == doom)
+    {
+        code = "IDSPISPOPD";
+    }
+    if (row == PSP_CHEAT_LEVEL)
+    {
+        M_PSPCheatLevelName(text, psp_cheat_episode, psp_cheat_map);
+        value = text;
+    }
+    else if (row == PSP_CHEAT_MUSIC)
+    {
+        M_StringCopy(text, DEH_String(S_music[psp_cheat_music].name),
+                     sizeof(text));
+        M_ForceUppercase(text);
+        value = text;
+    }
+    else if (usergame && gamestate == GS_LEVEL)
+    {
+        if (row == PSP_CHEAT_GOD)
+        {
+            on = (player->cheats & CF_GODMODE) != 0;
+        }
+        else if (row == PSP_CHEAT_NOCLIP)
+        {
+            on = (player->cheats & CF_NOCLIP) != 0;
+        }
+        else if (row == PSP_CHEAT_MAP)
+        {
+            int map = AM_PSPMapCheat(false);
+
+            value = map == 0 ? "OFF" : map == 1 ? "ON" : "+THINGS";
+        }
+        else if (row >= PSP_CHEAT_POWERS && row < PSP_CHEAT_POWERS + 6)
+        {
+            int power = row - PSP_CHEAT_POWERS;
+
+            // The timed ones are switched off by leaving them one tic.
+            on = player->powers[power]
+               > (power == pw_strength || power == pw_allmap ? 0 : 1);
+        }
+        if (on >= 0)
+        {
+            value = on ? "ON" : "OFF";
+        }
+    }
+
+    M_WriteText(PSP_CHEATS_X, y, psp_cheat_list[row].label);
+    M_WriteText(PSP_CHEATS_CODE_X, y, code);
+    M_WriteText(PSP_CHEATS_VALUE_X - M_StringWidth(value), y, value);
+}
+
+// Scrolls like the Controls page.
+static void M_DrawPSPCheats(void)
+{
+    int row;
+
+    if (psp_cheats_patch != NULL)
+    {
+        V_DrawPatchDirect(160 - SHORT(psp_cheats_patch->width) / 2,
+                          PSP_CONTROLS_TITLE_Y
+                              - SHORT(psp_cheats_patch->height) / 2,
+                          psp_cheats_patch);
+    }
+    else
+    {
+        M_PSPWriteTextScaled(160 - M_StringWidth("CHEATS"),
+                             PSP_CONTROLS_TITLE_Y - 7, "CHEATS", 2);
+    }
+
+    if (itemOn < psp_cheats_scroll)
+    {
+        psp_cheats_scroll = itemOn;
+    }
+    if (itemOn >= psp_cheats_scroll + PSP_CONTROLS_ROWS)
+    {
+        psp_cheats_scroll = itemOn - PSP_CONTROLS_ROWS + 1;
+    }
+    PSPCheatsDef.y = PSP_CONTROLS_TOP - psp_cheats_scroll * LINEHEIGHT;
+
+    for (row = psp_cheats_scroll;
+         row < PSP_NUM_CHEATS && row < psp_cheats_scroll + PSP_CONTROLS_ROWS;
+         ++row)
+    {
+        M_PSPCheatsRow(row, PSPCheatsDef.y + LINEHEIGHT * row + 1);
+    }
+
+    if (psp_cheats_scroll > 0)
+    {
+        M_PSPDrawArrow(160, PSP_CONTROLS_TOP - 10, true);
+    }
+    if (psp_cheats_scroll + PSP_CONTROLS_ROWS < PSP_NUM_CHEATS)
+    {
+        M_PSPDrawArrow(160,
+                       PSP_CONTROLS_TOP + LINEHEIGHT * PSP_CONTROLS_ROWS - 4,
+                       false);
     }
 }
 
@@ -3839,8 +4242,8 @@ boolean M_Responder (event_t* ev)
     // Keys usable within menu
 
 #ifdef __PSP__
-    // The Controls list stops at its ends instead of wrapping round.
-    if (currentMenu == &PSPControlsDef
+    // The Controls and Cheats lists stop at their ends instead of wrapping round.
+    if ((currentMenu == &PSPControlsDef || currentMenu == &PSPCheatsDef)
      && (key == key_menu_down || key == key_menu_up))
     {
         if (key == key_menu_down && itemOn < currentMenu->numitems - 1)
@@ -3931,6 +4334,13 @@ boolean M_Responder (event_t* ev)
 		// (On PSP, confirm leaves sliders alone: left/right move them.)
 		currentMenu->menuitems[itemOn].routine(1);      // right arrow
 		S_StartSound(NULL,sfx_stnmov);
+#else
+		// Except the Cheats page's level and song.
+		if (currentMenu == &PSPCheatsDef)
+		{
+		    M_PSPCheatSelect(itemOn);
+		    S_StartSound(NULL,sfx_pistol);
+		}
 #endif
 	    }
 	    else
@@ -4186,11 +4596,18 @@ void M_Drawer (void)
      && itemOn == psp_alwaysrun - (psp_no_screensize ? 2 : 0))
     {
         y += PSP_CONTROLS_ENTRY_DROP
-           - (psp_alwaysrun_patch != NULL ? PSP_FREEDOOM_RUN_RAISE : 0);
+           - (psp_alwaysrun_patch != NULL ? PSP_RUN_RAISE : 0);
     }
-    if (currentMenu == &SoundDef && itemOn == psp_forceadlib)
+    if (currentMenu == &SoundDef && itemOn == psp_musictype)
     {
-        y += PSP_CONTROLS_ENTRY_DROP;
+        y += PSP_CONTROLS_ENTRY_DROP
+           - (psp_music_patch != NULL ? PSP_FREEDOOM_CONTROLS_RAISE : 0);
+    }
+    if (currentMenu == &OptionsDef
+     && itemOn == psp_cheats - (psp_no_screensize ? 2 : 0))
+    {
+        y += PSP_CONTROLS_ENTRY_DROP
+           - (psp_cheats_patch != NULL ? PSP_FREEDOOM_CONTROLS_RAISE : 0);
     }
 #endif
 #ifdef __PSP__
@@ -4370,6 +4787,45 @@ void M_Init (void)
                               : "doom-bigupper-controls_caps", xn, xd, yn, yd,
                            W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE),
                            PSP_TRANSPARENT_INDEX);
+
+        {
+            const byte *pal = W_CacheLumpName(DEH_String("PLAYPAL"),
+                                              PU_STATIC);
+            static const struct
+            {
+                patch_t **patch;
+                const char *doom, *freedoom;
+            } art[] =
+            {
+                {&psp_sound_patch, "doom-bigupper-sound",
+                                   "freedoom-big-sound"},
+                {&psp_cheats_patch, "doom-bigupper-cheats",
+                                    "freedoom-big-cheats"},
+                {&psp_music_patch, "doom-bigupper-music",
+                                   "freedoom-big-music"},
+                {&psp_music_type_patch[PSP_MUSIC_MP3],
+                    "doom-bigfont-mp3", "freedoom-big-mp3"},
+                {&psp_music_type_patch[PSP_MUSIC_ULTRASOUND],
+                    "doom-bigfont-gravis", "freedoom-big-gravis"},
+                {&psp_music_type_patch[PSP_MUSIC_ADLIB],
+                    "doom-bigfont-adlib", "freedoom-big-adlib"},
+            };
+            int i;
+
+            for (i = 0; i < arrlen(art); ++i)
+            {
+                *art[i].patch = PSP_ArtPatchXY(fd ? art[i].freedoom
+                                                  : art[i].doom,
+                                               xn, xd, yn, yd, pal,
+                                               PSP_TRANSPARENT_INDEX);
+            }
+            W_ReleaseLumpName(DEH_String("PLAYPAL"));
+            if (psp_sound_patch != NULL)
+            {
+                OptionsMenu[soundvol - (psp_no_screensize ? 2 : 0)].name[0]
+                    = '\0';
+            }
+        }
 
         // Read This! is titled CONTROLS in Doom, READ THIS! in Freedoom.
         psp_help_title_patch = psp_controls_title_patch;

@@ -25,7 +25,7 @@ TXT_OBJS = $(patsubst %.c,%.o,$(wildcard textscreen/*.c))
 OPL_OBJS = opl/opl.o opl/opl_queue.o opl/dbopl.o
 PCS_OBJS = pcsound/pcsound.o pcsound/pcsound_sdl.o
 
-OBJS = psp/psp_platform.o psp/psp_sysctrl.o psp/psp_osk.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o psp/psp_opl.o psp/psp_sysbuttons.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
+OBJS = psp/psp_platform.o psp/psp_sysctrl.o psp/psp_osk.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o psp/psp_opl.o psp/psp_gus.o psp/psp_gussynth.o psp/psp_sysbuttons.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
 
 INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
 
@@ -64,8 +64,12 @@ PSP_EBOOT_PIC1 = NULL
 # the Controls entry and page title, the game picker's heading and titles.
 # Missing ones fall back to text.
 ART_NAMES = doom-bigupper-controls doom-bigupper-controls_caps \
-            doom-bigupper-always-run \
+            doom-bigupper-always-run doom-bigupper-sound \
+            doom-bigupper-cheats doom-bigupper-music \
+            doom-bigfont-mp3 doom-bigfont-gravis doom-bigfont-adlib \
             freedoom-big-controls freedoom-big-always-run \
+            freedoom-big-sound freedoom-big-cheats freedoom-big-music \
+            freedoom-big-mp3 freedoom-big-gravis freedoom-big-adlib \
             freedoom-big-read-this
 # The picker's backdrops (doom_bg, doom_2_bg, tnt_bg, plutonia_bg) were
 # dropped for release, not being original art: each game's backdrop is the
@@ -101,10 +105,13 @@ dist: EBOOT.PBP
 	cp README.md COPYING.md AUTHORS DOOM1-LICENSE.txt dist/
 
 # The release zip: dist/ plus the shareware WAD, which has to be the
-# unmodified v1.9 (make_release.py checks it). No other WAD is included.
+# unmodified v1.9 (make_release.py checks it), and the Ultrasound patches.
+# No other WAD is included.
 SHAREWARE_WAD = ../assets/DOOM1.WAD
+ULTRASOUND_DIR = ../assets/ultrasound
 RELEASE_ZIP = ../release/Butter-Doom-PSP-$(BUTTER_VERSION).zip
 
 .PHONY: release
 release: dist
-	python3 psp/make_release.py dist $(SHAREWARE_WAD) $(RELEASE_ZIP)
+	python3 psp/make_release.py dist $(SHAREWARE_WAD) $(ULTRASOUND_DIR) \
+		$(RELEASE_ZIP)

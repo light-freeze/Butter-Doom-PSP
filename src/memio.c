@@ -24,6 +24,14 @@
 
 #include "z_zone.h"
 
+#ifdef __PSP__
+// From the heap, not the zone: the game picker plays songs before there is
+// a zone.
+#include "i_system.h"
+#define Z_Malloc(size, tag, user) I_Realloc(NULL, size)
+#define Z_Free(ptr) free(ptr)
+#endif
+
 typedef enum {
 	MODE_READ,
 	MODE_WRITE,

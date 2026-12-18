@@ -229,12 +229,23 @@ void *I_RegisterSong(void *data, int len);
 // up by its name (d_runnin.mp3), not only by the known checksums.
 void I_PSPSetMusicLump(int lumpnum);
 
-// 1: play the WAD's own music on the AdLib emulator even if there is an MP3
-// file for it (Options > Sound Volume > Force AdLib, for testing).
-extern int psp_force_midi;
+// What plays the music, if it can (Options > Sound Volume > Music): music
+// pack files, else the WAD's own songs on Ultrasound patches (psp_gus.h),
+// else on the AdLib emulator; or one of the latter two first.
+enum
+{
+    PSP_MUSIC_MP3,
+    PSP_MUSIC_ULTRASOUND,
+    PSP_MUSIC_ADLIB,
+    PSP_NUM_MUSIC_TYPES
+};
+extern int psp_music_type;
+
+// The AdLib instruments for the game picker (i_oplmusic.c).
+void I_PSPSetGenmidi(void *lump);
 
 // True if the registered song plays on the AdLib emulator.
-boolean I_PSPSongIsMidi(void);
+boolean I_PSPSongIsAdlib(void);
 #endif
 void I_UnRegisterSong(void *handle);
 void I_PlaySong(void *handle, boolean looping);

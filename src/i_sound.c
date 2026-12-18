@@ -38,6 +38,7 @@
 #include "SDL_mixer.h"
 
 #ifdef __PSP__
+#include "psp_gus.h"
 #include "psp_mp3music.h"
 #include "psp_sound.h"
 
@@ -51,7 +52,18 @@ static boolean psp_opl_active = false;
 static boolean psp_opl_failed = false;
 static int psp_music_volume = 0;
 
-int psp_force_midi = 0;
+// The Ultrasound player, likewise.
+static boolean psp_gus_active = false;
+static boolean psp_gus_failed = false;
+
+// The registered song.
+static void *psp_song_data, *psp_song_handle;
+static int psp_song_len;
+static boolean psp_song_looping, psp_song_paused;
+
+int psp_music_type = PSP_MUSIC_MP3;
+
+static void CheckUltrasoundSong(void);
 #endif
 
 #endif  // DISABLE_SDL2MIXER
@@ -279,9 +291,8 @@ void I_InitSound(GameMission_t mission)
     // Initialize the sound and music subsystems.
 
 #ifdef __PSP__
-    // I_RegisterSong chooses between MP3, SDL_mixer and the AdLib emulator
-    // for each song; this setting must be SDL_mixer's for that, also when an
-    // older config file asks for OPL.
+    // I_RegisterSong chooses what plays each song; this setting must be
+    // SDL_mixer's for that, also when an older config file asks for OPL.
     if (snd_musicdevice == SNDDEVICE_SB || snd_musicdevice == SNDDEVICE_ADLIB)
     {
         snd_musicdevice = SNDDEVICE_GENMIDI;
@@ -347,6 +358,12 @@ void I_ShutdownSound(void)
         music_opl_module.Shutdown();
         psp_opl_active = false;
     }
+
+    if (psp_gus_active)
+    {
+        music_psp_gus_module.Shutdown();
+        psp_gus_active = false;
+    }
 #endif
 
     if (music_packs_active)
@@ -374,6 +391,9 @@ int I_GetSfxLumpNum(sfxinfo_t *sfxinfo)
 
 void I_UpdateSound(void)
 {
+#ifdef __PSP__
+    CheckUltrasoundSong();
+#endif
     if (sound_module != NULL)
     {
         sound_module->Update();
@@ -473,6 +493,10 @@ void I_SetMusicVolume(int volume)
     {
         music_opl_module.SetMusicVolume(volume);
     }
+    if (psp_gus_active)
+    {
+        music_psp_gus_module.SetMusicVolume(volume);
+    }
 #endif
 
     if (music_module != NULL)
@@ -494,6 +518,9 @@ void I_SetMusicVolume(int volume)
 
 void I_PauseSong(void)
 {
+#ifdef __PSP__
+    psp_song_paused = true;
+#endif
     if (active_music_module != NULL)
     {
         active_music_module->PauseMusic();
@@ -502,6 +529,9 @@ void I_PauseSong(void)
 
 void I_ResumeSong(void)
 {
+#ifdef __PSP__
+    psp_song_paused = false;
+#endif
     if (active_music_module != NULL)
     {
         active_music_module->ResumeMusic();
@@ -509,76 +539,164 @@ void I_ResumeSong(void)
 }
 
 #ifdef __PSP__
-boolean I_PSPSongIsMidi(void)
+boolean I_PSPSongIsAdlib(void)
 {
     return psp_opl_active && active_music_module == &music_opl_module;
 }
 
-// Register a song with the AdLib emulator; NULL if it isn't MUS or MIDI data
-// or the emulator can't be started.
-static void *RegisterMidiSong(void *data, int len)
+// The three ways to play a song. Each returns a handle and sets
+// active_music_module, or returns NULL if it can't play this one.
+
+static void *RegisterWith(const music_module_t *module, void *data, int len)
 {
-    if (music_module == NULL || len < 4
+    void *handle = module->RegisterSong(data, len);
+
+    if (handle != NULL)
+    {
+        active_music_module = module;
+    }
+    return handle;
+}
+
+static void *RegisterPackSong(void *data, int len)
+{
+    void *handle = NULL;
+
+    // MP3 pack files play on the hardware decoder.
+    if (psp_mp3_active)
+    {
+        handle = RegisterWith(&music_psp_mp3_module, data, len);
+    }
+    if (handle == NULL && music_packs_active)
+    {
+        handle = RegisterWith(&music_pack_module, data, len);
+    }
+    return handle;
+}
+
+static void *RegisterUltrasoundSong(void *data, int len)
+{
+    if (!psp_gus_active && !psp_gus_failed)
+    {
+        psp_gus_active = music_psp_gus_module.Init();
+        psp_gus_failed = !psp_gus_active;
+        if (psp_gus_active)
+        {
+            music_psp_gus_module.SetMusicVolume(psp_music_volume);
+        }
+    }
+    return psp_gus_active ? RegisterWith(&music_psp_gus_module, data, len)
+                          : NULL;
+}
+
+static void *RegisterAdlibSong(void *data, int len)
+{
+    if (len < 4
      || (memcmp(data, "MUS\x1a", 4) != 0 && memcmp(data, "MThd", 4) != 0))
     {
         return NULL;
     }
 
+    if (psp_gus_active)
+    {
+        PSPGus_FreePatches();       // converting the song takes memory
+    }
+
     if (!psp_opl_active && !psp_opl_failed)
     {
         // The instruments; a custom IWAD may lack them.
-        if (W_CheckNumForName("GENMIDI") < 0)
-        {
-            psp_opl_failed = true;
-            return NULL;
-        }
-
-        psp_opl_active = music_opl_module.Init();
+        psp_opl_active = W_CheckNumForName("GENMIDI") >= 0
+                      && music_opl_module.Init();
         psp_opl_failed = !psp_opl_active;
         if (psp_opl_active)
         {
             music_opl_module.SetMusicVolume(psp_music_volume);
         }
     }
+    return psp_opl_active ? RegisterWith(&music_opl_module, data, len) : NULL;
+}
 
-    return psp_opl_active ? music_opl_module.RegisterSong(data, len) : NULL;
+static void *PSPRegisterSong(void *data, int len)
+{
+    void *handle = NULL;
+
+    // Without music (-nomusic).
+    if (music_module == NULL)
+    {
+        active_music_module = NULL;
+        return NULL;
+    }
+
+    if (psp_music_type == PSP_MUSIC_ULTRASOUND)
+    {
+        handle = RegisterUltrasoundSong(data, len);
+    }
+    else if (psp_music_type == PSP_MUSIC_ADLIB)
+    {
+        handle = RegisterAdlibSong(data, len);
+    }
+
+    if (handle == NULL)
+    {
+        handle = RegisterPackSong(data, len);
+    }
+    if (handle == NULL && psp_music_type != PSP_MUSIC_ULTRASOUND)
+    {
+        handle = RegisterUltrasoundSong(data, len);
+    }
+    if (handle == NULL && psp_music_type != PSP_MUSIC_ADLIB)
+    {
+        handle = RegisterAdlibSong(data, len);
+    }
+    if (handle == NULL)
+    {
+        handle = RegisterWith(music_module, data, len);
+        active_music_module = music_module;
+    }
+
+    if (psp_gus_active && active_music_module != &music_psp_gus_module)
+    {
+        PSPGus_FreePatches();       // over a megabyte, perhaps
+    }
+    return handle;
+}
+
+// The Ultrasound patches load while the game runs, so only now may it turn
+// out that there isn't enough memory for them: on to the AdLib.
+static void CheckUltrasoundSong(void)
+{
+    if (active_music_module != &music_psp_gus_module || !PSPGus_Failed())
+    {
+        return;
+    }
+
+    music_psp_gus_module.UnRegisterSong(psp_song_handle);
+    PSPGus_FreePatches();
+    active_music_module = NULL;
+    psp_song_handle = RegisterAdlibSong(psp_song_data, psp_song_len);
+    if (psp_song_handle != NULL)
+    {
+        active_music_module->PlaySong(psp_song_handle, psp_song_looping);
+        if (psp_song_paused)
+        {
+            active_music_module->PauseMusic();
+        }
+    }
 }
 #endif
 
 void *I_RegisterSong(void *data, int len)
 {
 #ifdef __PSP__
-    if (psp_force_midi)
-    {
-        void *handle = RegisterMidiSong(data, len);
-
-        if (handle != NULL)
-        {
-            active_music_module = &music_opl_module;
-            return handle;
-        }
-    }
-#endif
-
+    psp_song_data = data;
+    psp_song_len = len;
+    psp_song_handle = PSPRegisterSong(data, len);
+    return psp_song_handle;
+#else
     // If the music pack module is active, check to see if there is a
     // valid substitution for this track. If there is, we set the
     // active_music_module pointer to the music pack module for the
     // duration of this particular track.
-#ifdef __PSP__
-    // MP3 pack files play on the hardware decoder.
-    if (psp_mp3_active)
-    {
-        void *handle;
-
-        handle = music_psp_mp3_module.RegisterSong(data, len);
-        if (handle != NULL)
-        {
-            active_music_module = &music_psp_mp3_module;
-            return handle;
-        }
-    }
-#endif
-
     if (music_packs_active)
     {
         void *handle;
@@ -591,19 +709,6 @@ void *I_RegisterSong(void *data, int len)
         }
     }
 
-#ifdef __PSP__
-    if (!psp_force_midi)
-    {
-        void *handle = RegisterMidiSong(data, len);
-
-        if (handle != NULL)
-        {
-            active_music_module = &music_opl_module;
-            return handle;
-        }
-    }
-#endif
-
     // No substitution for this track, so use the main module.
     active_music_module = music_module;
     if (active_music_module != NULL)
@@ -614,10 +719,14 @@ void *I_RegisterSong(void *data, int len)
     {
         return NULL;
     }
+#endif
 }
 
 void I_UnRegisterSong(void *handle)
 {
+#ifdef __PSP__
+    handle = psp_song_handle;       // see CheckUltrasoundSong
+#endif
     if (active_music_module != NULL)
     {
         active_music_module->UnRegisterSong(handle);
@@ -626,6 +735,10 @@ void I_UnRegisterSong(void *handle)
 
 void I_PlaySong(void *handle, boolean looping)
 {
+#ifdef __PSP__
+    psp_song_looping = looping;
+    psp_song_paused = false;
+#endif
     if (active_music_module != NULL)
     {
         active_music_module->PlaySong(handle, looping);
@@ -657,7 +770,8 @@ void I_BindSoundVariables(void)
     M_BindIntVariable("snd_musicdevice",         &snd_musicdevice);
     M_BindIntVariable("snd_sfxdevice",           &snd_sfxdevice);
 #ifdef __PSP__
-    M_BindIntVariable("psp_force_midi",          &psp_force_midi);
+    M_BindIntVariable("psp_music_type",          &psp_music_type);
+    M_BindIntVariable("psp_ultrasound_rate",     &psp_ultrasound_rate);
 #endif
     M_BindIntVariable("snd_sbport",              &snd_sbport);
     M_BindIntVariable("snd_sbirq",               &snd_sbirq);

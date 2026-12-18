@@ -809,12 +809,19 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_uncapped_fps),
 
     //!
-    // For testing: if non-zero, play the WAD's own music on the AdLib
-    // emulator even when there are MP3 files. If zero (the default), only
-    // the songs without a music pack file.
+    // What plays the music, if it can: 0 (the default) music pack files,
+    // 1 the WAD's own songs with Gravis Ultrasound patches, 2 the WAD's
+    // own songs on an emulated AdLib.
     //
 
-    CONFIG_VARIABLE_INT(psp_force_midi),
+    CONFIG_VARIABLE_INT(psp_music_type),
+
+    //!
+    // Sample rate of the Ultrasound music: 22050 (the default) or 44100,
+    // for twice the CPU time.
+    //
+
+    CONFIG_VARIABLE_INT(psp_ultrasound_rate),
 
     //!
     // 1 (the default): native widescreen, the 3D view rendered at the

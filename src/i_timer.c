@@ -36,7 +36,7 @@ static Uint32 basetime = 0;
 static Uint32 PSP_GetTicks(void)
 {
     static Uint32 last;
-    Uint32 ticks = PSP_AdjustTicks(SDL_GetTicks());
+    Uint32 ticks = PSP_AdjustTicks(PSP_Ticks());
 
     if ((Sint32) (ticks - last) < 0)
     {

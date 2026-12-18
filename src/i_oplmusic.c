@@ -360,10 +360,21 @@ static boolean opl_stereo_correct = false;
 
 // Load instrument table from GENMIDI lump:
 
+#ifdef __PSP__
+static byte *psp_genmidi;       // the game picker's, or NULL
+#endif
+
 static boolean LoadInstrumentTable(void)
 {
     byte *lump;
 
+#ifdef __PSP__
+    if (psp_genmidi != NULL)
+    {
+        lump = psp_genmidi;
+    }
+    else
+#endif
     lump = W_CacheLumpName(DEH_String("genmidi"), PU_STATIC);
 
     // DMX does not check header
@@ -1649,9 +1660,10 @@ static midi_file_t *LoadSong(byte *data, int len)
     void *probe;
 
     // The events take 20 bytes each, at over 3 bytes of MUS data per event
-    // (400 KB for the longest songs). Better a silent song than an I_Error
+    // (400 KB for the longest songs), and the converted song up to 4 times
+    // the MUS data while it grows. Better a silent song than an I_Error
     // from I_Realloc.
-    probe = malloc(len * 8 + 64 * 1024);
+    probe = malloc(len * 12 + 64 * 1024);
     if (probe == NULL)
     {
         fprintf(stderr, "I_OPL_RegisterSong: not enough memory\n");
@@ -1785,11 +1797,31 @@ static void I_OPL_ShutdownMusic(void)
 
         // Release GENMIDI lump
 
+#ifdef __PSP__
+        if (psp_genmidi == NULL)
+#endif
         W_ReleaseLumpName(DEH_String("genmidi"));
 
         music_initialized = false;
     }
 }
+
+#ifdef __PSP__
+// For the game picker, where no WAD is loaded yet: the GENMIDI lump to use,
+// which must stay in place, or NULL for the WAD's again. No song may be
+// registered.
+void I_PSPSetGenmidi(void *lump)
+{
+    psp_genmidi = lump;
+    if (music_initialized && lump != NULL)
+    {
+        OPL_Lock();
+        LoadInstrumentTable();
+        InitVoices();
+        OPL_Unlock();
+    }
+}
+#endif
 
 // Initialize music subsystem
 

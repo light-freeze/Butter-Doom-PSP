@@ -57,18 +57,23 @@ static volatile int power_suspended;
 static volatile unsigned int suspend_start_ms, suspended_ms;
 static volatile unsigned int resume_count;
 
+unsigned int PSP_Ticks(void)
+{
+    return (unsigned int) (sceKernelGetSystemTimeWide() / 1000);
+}
+
 static int PowerCallback(int unknown, int info, void *common)
 {
     if ((info & (PSP_POWER_CB_SUSPENDING | PSP_POWER_CB_STANDBY))
      && !power_suspended)
     {
-        suspend_start_ms = SDL_GetTicks();
+        suspend_start_ms = PSP_Ticks();
         power_suspended = 1;
         PSPMp3_Suspend();       // waits (briefly) for the song to close
     }
     else if ((info & PSP_POWER_CB_RESUME_COMPLETE) && power_suspended)
     {
-        suspended_ms += SDL_GetTicks() - suspend_start_ms;
+        suspended_ms += PSP_Ticks() - suspend_start_ms;
         power_suspended = 0;
         ++resume_count;
         PSPMp3_Resume();

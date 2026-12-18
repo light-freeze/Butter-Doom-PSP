@@ -711,7 +711,7 @@ void S_ChangeMusic(int musicnum, int looping)
 #ifdef __PSP__
     // As above for the AdLib: known only now that there is no music pack
     // file for d_intro. (After unregistering it, d_introa takes its place.)
-    if (musicnum == mus_intro && I_PSPSongIsMidi()
+    if (musicnum == mus_intro && I_PSPSongIsAdlib()
      && W_CheckNumForName("D_INTROA") >= 0)
     {
         I_UnRegisterSong(handle);
@@ -739,8 +739,7 @@ void S_PSPRestartMusic(void)
     int musicnum;
     boolean was_paused = mus_paused;
 
-    // Nothing to change if the AdLib plays it already (no music pack file).
-    if (mus_playing == NULL || (psp_force_midi && I_PSPSongIsMidi()))
+    if (mus_playing == NULL)
     {
         return;
     }
