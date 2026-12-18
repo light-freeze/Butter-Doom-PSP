@@ -96,7 +96,7 @@ $(OBJS): $(wildcard psp/*.h src/*.h src/doom/*.h textscreen/*.h opl/*.h pcsound/
 dist: EBOOT.PBP
 	mkdir -p dist/PSP/GAME/DOOM
 	cp EBOOT.PBP dist/PSP/GAME/DOOM/
-	cp README.md COPYING.md AUTHORS dist/
+	cp README.md COPYING.md AUTHORS DOOM1-LICENSE.txt dist/
 
 # The release zip: dist/ plus the shareware WAD, which has to be the
 # unmodified v1.9 (make_release.py checks it). No other WAD is included.

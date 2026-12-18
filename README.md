@@ -281,7 +281,8 @@ available at: https://github.com/light-freeze/Butter-Doom-PSP
 
 The release also contains game data that isn't covered by the GPL:
 
-- `doom1.wad`: the Doom shareware version 1.9, © id Software, distributed unmodified.
+- `doom1.wad`: the Doom shareware version 1.9, © id Software, distributed unmodified under id Software's agreement
+  in `DOOM1-LICENSE.txt`. You may give copies of it to others, but not charge for them.
 
 DOOM is a registered trademark of id Software LLC, a ZeniMax Media company. Butter Doom is not affiliated with or
 endorsed by id Software, ZeniMax or Bethesda. The full games (The Ultimate Doom, Doom II, Final Doom) need your own

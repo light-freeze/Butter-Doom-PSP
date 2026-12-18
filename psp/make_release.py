@@ -55,7 +55,9 @@ def main():
     # Everything is read before the zip is made, so a missing file leaves
     # no half-written one.
     files = [(GAME + "EBOOT.PBP", read(os.path.join(dist, GAME, "EBOOT.PBP"))),
-             (GAME + "doom1.wad", wad)]
+             (GAME + "doom1.wad", wad),
+             (GAME + "DOOM1-LICENSE.txt",
+              read(os.path.join(dist, "DOOM1-LICENSE.txt")))]
     files += [(name, read(os.path.join(dist, name))) for name in DOCS]
 
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
