@@ -188,6 +188,12 @@ typedef struct
 
 midi_file_t *MIDI_LoadFile(char *filename);
 
+#ifdef __PSP__
+// Load a MIDI file that is already in memory.
+
+midi_file_t *MIDI_LoadMemory(void *data, size_t len);
+#endif
+
 // Free a MIDI file.
 
 void MIDI_FreeFile(midi_file_t *file);

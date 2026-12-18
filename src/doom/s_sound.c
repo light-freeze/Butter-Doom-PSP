@@ -100,6 +100,9 @@ static boolean mus_paused;
 // Music currently being played
 
 static musicinfo_t *mus_playing = NULL;
+#ifdef __PSP__
+static int mus_looping;
+#endif
 
 // Number of channels to use
 
@@ -681,6 +684,14 @@ void S_ChangeMusic(int musicnum, int looping)
         return;
     }
 
+#ifdef __PSP__
+    // d_introa plays in place of d_intro (see below).
+    if (musicnum == mus_intro && mus_playing == &S_music[mus_introa])
+    {
+        return;
+    }
+#endif
+
     // shutdown old music
     S_StopMusic();
 
@@ -697,11 +708,59 @@ void S_ChangeMusic(int musicnum, int looping)
     I_PSPSetMusicLump(music->lumpnum);
 #endif
     handle = I_RegisterSong(music->data, W_LumpLength(music->lumpnum));
+#ifdef __PSP__
+    // As above for the AdLib: known only now that there is no music pack
+    // file for d_intro. (After unregistering it, d_introa takes its place.)
+    if (musicnum == mus_intro && I_PSPSongIsMidi()
+     && W_CheckNumForName("D_INTROA") >= 0)
+    {
+        I_UnRegisterSong(handle);
+        W_ReleaseLumpNum(music->lumpnum);
+
+        music = &S_music[mus_introa];
+        music->lumpnum = W_GetNumForName("D_INTROA");
+        music->data = W_CacheLumpNum(music->lumpnum, PU_STATIC);
+        I_PSPSetMusicLump(music->lumpnum);
+        handle = I_RegisterSong(music->data, W_LumpLength(music->lumpnum));
+    }
+#endif
     music->handle = handle;
     I_PlaySong(handle, looping);
 
     mus_playing = music;
+#ifdef __PSP__
+    mus_looping = looping;
+#endif
 }
+
+#ifdef __PSP__
+void S_PSPRestartMusic(void)
+{
+    int musicnum;
+    boolean was_paused = mus_paused;
+
+    // Nothing to change if the AdLib plays it already (no music pack file).
+    if (mus_playing == NULL || (psp_force_midi && I_PSPSongIsMidi()))
+    {
+        return;
+    }
+
+    musicnum = mus_playing - S_music;
+    if (musicnum == mus_introa)
+    {
+        musicnum = mus_intro;       // S_ChangeMusic chooses again
+    }
+
+    S_StopMusic();
+    mus_paused = false;
+    S_ChangeMusic(musicnum, mus_looping);
+
+    if (was_paused)
+    {
+        S_PauseSound();
+    }
+}
+#endif
 
 boolean S_MusicPlaying(void)
 {

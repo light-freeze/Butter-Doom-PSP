@@ -17,6 +17,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef __PSP__
+#include <string.h>
+#endif
 
 #include "config.h"
 #include "doomtype.h"
@@ -26,6 +29,9 @@
 #include "i_video.h"
 #include "m_argv.h"
 #include "m_config.h"
+#ifdef __PSP__
+#include "w_wad.h"
+#endif
 
 #ifndef DISABLE_SDL2MIXER
 
@@ -37,6 +43,15 @@
 
 // True if the hardware MP3 module started; MP3 pack files then play there.
 static boolean psp_mp3_active = false;
+
+// The AdLib emulator (music_opl_module on psp/psp_opl.c) plays the songs
+// that have no music pack file. Started by the first of them, so a full
+// music pack costs nothing.
+static boolean psp_opl_active = false;
+static boolean psp_opl_failed = false;
+static int psp_music_volume = 0;
+
+int psp_force_midi = 0;
 #endif
 
 #endif  // DISABLE_SDL2MIXER
@@ -71,7 +86,8 @@ char *snd_musiccmd = "";
 int snd_pitchshift = -1;
 
 #ifdef __PSP__
-// No OPL on the PSP (see I_InitSound): SDL_mixer plays music pack files.
+// The SDL_mixer module, for .ogg/.flac music packs; see I_RegisterSong for
+// the MP3 and AdLib modules used beside it.
 int snd_musicdevice = SNDDEVICE_GENMIDI;
 #else
 int snd_musicdevice = SNDDEVICE_SB;
@@ -263,14 +279,11 @@ void I_InitSound(GameMission_t mission)
     // Initialize the sound and music subsystems.
 
 #ifdef __PSP__
-    // The OPL emulator generates every output sample on the CPU, even when
-    // an OGG is playing, and starved the game thread on hardware. Use the
-    // SDL_mixer module instead (no MIDI on the PSP: music pack files only),
-    // also when an older config file still asks for OPL.
+    // I_RegisterSong chooses between MP3, SDL_mixer and the AdLib emulator
+    // for each song; this setting must be SDL_mixer's for that, also when an
+    // older config file asks for OPL.
     if (snd_musicdevice == SNDDEVICE_SB || snd_musicdevice == SNDDEVICE_ADLIB)
     {
-        printf("I_InitSound: OPL music is not supported on the PSP, "
-               "using music packs only.\n");
         snd_musicdevice = SNDDEVICE_GENMIDI;
     }
 #endif
@@ -327,6 +340,12 @@ void I_ShutdownSound(void)
     if (psp_mp3_active)
     {
         music_psp_mp3_module.Shutdown();
+    }
+
+    if (psp_opl_active)
+    {
+        music_opl_module.Shutdown();
+        psp_opl_active = false;
     }
 #endif
 
@@ -448,6 +467,14 @@ void I_ShutdownMusic(void)
 
 void I_SetMusicVolume(int volume)
 {
+#ifdef __PSP__
+    psp_music_volume = volume;
+    if (psp_opl_active)
+    {
+        music_opl_module.SetMusicVolume(volume);
+    }
+#endif
+
     if (music_module != NULL)
     {
         music_module->SetMusicVolume(volume);
@@ -481,8 +508,58 @@ void I_ResumeSong(void)
     }
 }
 
+#ifdef __PSP__
+boolean I_PSPSongIsMidi(void)
+{
+    return psp_opl_active && active_music_module == &music_opl_module;
+}
+
+// Register a song with the AdLib emulator; NULL if it isn't MUS or MIDI data
+// or the emulator can't be started.
+static void *RegisterMidiSong(void *data, int len)
+{
+    if (music_module == NULL || len < 4
+     || (memcmp(data, "MUS\x1a", 4) != 0 && memcmp(data, "MThd", 4) != 0))
+    {
+        return NULL;
+    }
+
+    if (!psp_opl_active && !psp_opl_failed)
+    {
+        // The instruments; a custom IWAD may lack them.
+        if (W_CheckNumForName("GENMIDI") < 0)
+        {
+            psp_opl_failed = true;
+            return NULL;
+        }
+
+        psp_opl_active = music_opl_module.Init();
+        psp_opl_failed = !psp_opl_active;
+        if (psp_opl_active)
+        {
+            music_opl_module.SetMusicVolume(psp_music_volume);
+        }
+    }
+
+    return psp_opl_active ? music_opl_module.RegisterSong(data, len) : NULL;
+}
+#endif
+
 void *I_RegisterSong(void *data, int len)
 {
+#ifdef __PSP__
+    if (psp_force_midi)
+    {
+        void *handle = RegisterMidiSong(data, len);
+
+        if (handle != NULL)
+        {
+            active_music_module = &music_opl_module;
+            return handle;
+        }
+    }
+#endif
+
     // If the music pack module is active, check to see if there is a
     // valid substitution for this track. If there is, we set the
     // active_music_module pointer to the music pack module for the
@@ -513,6 +590,19 @@ void *I_RegisterSong(void *data, int len)
             return handle;
         }
     }
+
+#ifdef __PSP__
+    if (!psp_force_midi)
+    {
+        void *handle = RegisterMidiSong(data, len);
+
+        if (handle != NULL)
+        {
+            active_music_module = &music_opl_module;
+            return handle;
+        }
+    }
+#endif
 
     // No substitution for this track, so use the main module.
     active_music_module = music_module;
@@ -566,6 +656,9 @@ void I_BindSoundVariables(void)
 {
     M_BindIntVariable("snd_musicdevice",         &snd_musicdevice);
     M_BindIntVariable("snd_sfxdevice",           &snd_sfxdevice);
+#ifdef __PSP__
+    M_BindIntVariable("psp_force_midi",          &psp_force_midi);
+#endif
     M_BindIntVariable("snd_sbport",              &snd_sbport);
     M_BindIntVariable("snd_sbirq",               &snd_sbirq);
     M_BindIntVariable("snd_sbdma",               &snd_sbdma);

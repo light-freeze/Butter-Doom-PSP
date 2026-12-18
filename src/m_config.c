@@ -809,6 +809,14 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_uncapped_fps),
 
     //!
+    // For testing: if non-zero, play the WAD's own music on the AdLib
+    // emulator even when there are MP3 files. If zero (the default), only
+    // the songs without a music pack file.
+    //
+
+    CONFIG_VARIABLE_INT(psp_force_midi),
+
+    //!
     // 1 (the default): native widescreen, the 3D view rendered at the
     // PSP's full 480x272 resolution. 0: the classic 4:3 picture.
     //

@@ -21,10 +21,11 @@ COMMON_OBJS = $(addprefix src/, \
 	deh_io.o deh_main.o deh_mapping.o deh_text.o)
 
 TXT_OBJS = $(patsubst %.c,%.o,$(wildcard textscreen/*.c))
-OPL_OBJS = opl/opl.o opl/opl_queue.o opl/opl_sdl.o opl/opl_timer.o opl/opl3.o
+# psp/psp_opl.c with opl/dbopl.cpp instead of upstream's opl_sdl.c and opl3.c.
+OPL_OBJS = opl/opl.o opl/opl_queue.o opl/dbopl.o
 PCS_OBJS = pcsound/pcsound.o pcsound/pcsound_sdl.o
 
-OBJS = psp/psp_platform.o psp/psp_sysctrl.o psp/psp_osk.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o psp/psp_sysbuttons.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
+OBJS = psp/psp_platform.o psp/psp_sysctrl.o psp/psp_osk.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o psp/psp_opl.o psp/psp_sysbuttons.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
 
 INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
 
@@ -33,7 +34,8 @@ CFLAGS = -O2 -G0 -std=gnu99 -Wall -Wno-unused-variable -Wno-unused-but-set-varia
          -Wno-unused-function -Wno-format-truncation -Wno-stringop-truncation \
          -DDISABLE_SDL2NET=1 -D_REENTRANT
 
-CXXFLAGS = $(CFLAGS) -fno-exceptions -fno-rtti
+CXXFLAGS = $(filter-out -std=gnu99,$(CFLAGS)) -std=gnu++17 -fno-exceptions -fno-rtti \
+           -fno-threadsafe-statics
 ASFLAGS  = $(CFLAGS)
 
 LIBDIR  =

@@ -581,7 +581,11 @@ void MIDI_FreeFile(midi_file_t *file)
     free(file);
 }
 
+#ifdef __PSP__
+midi_file_t *MIDI_LoadMemory(void *data, size_t len)
+#else
 midi_file_t *MIDI_LoadFile(char *filename)
+#endif
 {
     midi_file_t *file;
     FILE *stream;
@@ -600,10 +604,17 @@ midi_file_t *MIDI_LoadFile(char *filename)
 
     // Open file
 
+#ifdef __PSP__
+    stream = fmemopen(data, len, "rb");
+#else
     stream = M_fopen(filename, "rb");
+#endif
 
     if (stream == NULL)
     {
+#ifdef __PSP__
+        const char *filename = "memory";
+#endif
         fprintf(stderr, "MIDI_LoadFile: Failed to open '%s'\n", filename);
         MIDI_FreeFile(file);
         return NULL;

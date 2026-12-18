@@ -281,6 +281,7 @@ static void M_Sound(int choice);
 #ifdef __PSP__
 static void M_PSPControls(int choice);
 static void M_PSPAlwaysRun(int choice);
+static void M_PSPForceAdlib(int choice);
 static boolean M_PSPControlsResponder(event_t *ev);
 static void M_PSPWriteTextScaled(int x, int y, const char *string, int scale);
 #endif
@@ -524,6 +525,9 @@ enum
     sfx_empty1,
     music_vol,
     sfx_empty2,
+#ifdef __PSP__
+    psp_forceadlib,
+#endif
     sound_end
 } sound_e;
 
@@ -533,6 +537,9 @@ menuitem_t SoundMenu[]=
     {-1,"",0,'\0'},
     {2,"M_MUSVOL",M_MusicVol,'m'},
     {-1,"",0,'\0'}
+#ifdef __PSP__
+    ,{1,"",M_PSPForceAdlib,'a'}     // drawn as text in M_DrawSound
+#endif
 };
 
 menu_t  SoundDef =
@@ -1203,6 +1210,20 @@ void M_DrawSound(void)
 
     M_DrawThermo(SoundDef.x,SoundDef.y+LINEHEIGHT*(music_vol+1),
 		 16,musicVolume);
+
+#ifdef __PSP__
+    // As "Always Run:" in M_DrawOptions.
+    {
+        const char *text = "FORCE ADLIB:";
+        int y = SoundDef.y + LINEHEIGHT * psp_forceadlib;
+
+        M_PSPWriteTextScaled(SoundDef.x, y + 1 + PSP_CONTROLS_ENTRY_DROP,
+                             text, 2);
+        V_DrawPatchDirect(SoundDef.x + M_StringWidth(text) * 2 + 2, y,
+                          W_CacheLumpName(DEH_String(
+                              psp_force_midi ? "M_MSGON" : "M_MSGOFF"), PU_CACHE));
+    }
+#endif
 }
 
 void M_Sound(int choice)
@@ -1978,6 +1999,14 @@ static void M_PSPAlwaysRun(int choice)
 {
     psp_always_run = !psp_always_run;
     M_SaveDefaults();       // leaving with HOME doesn't
+}
+
+// Sound Volume: the WAD's own music even when there are MP3 files.
+static void M_PSPForceAdlib(int choice)
+{
+    psp_force_midi = !psp_force_midi;
+    S_PSPRestartMusic();
+    M_SaveDefaults();
 }
 
 static void M_PSPControls(int choice)
@@ -4158,6 +4187,10 @@ void M_Drawer (void)
     {
         y += PSP_CONTROLS_ENTRY_DROP
            - (psp_alwaysrun_patch != NULL ? PSP_FREEDOOM_RUN_RAISE : 0);
+    }
+    if (currentMenu == &SoundDef && itemOn == psp_forceadlib)
+    {
+        y += PSP_CONTROLS_ENTRY_DROP;
     }
 #endif
 #ifdef __PSP__

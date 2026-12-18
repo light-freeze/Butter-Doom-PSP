@@ -647,7 +647,12 @@ static void I_OPL_SetMusicVolume(int volume)
 
     current_music_volume = volume;
 
-    // Update the volume of all voices.
+    // Update the volume of all voices. (DoomPSP fix: not while a callback changes them.)
+
+    if (music_initialized)
+    {
+        OPL_Lock();
+    }
 
     for (i = 0; i < MIDI_CHANNELS_PER_TRACK; ++i)
     {
@@ -659,6 +664,11 @@ static void I_OPL_SetMusicVolume(int volume)
         {
             SetChannelVolume(&channels[i], channels[i].volume_base, false);
         }
+    }
+
+    if (music_initialized)
+    {
+        OPL_Unlock();
     }
 }
 
@@ -1485,6 +1495,10 @@ static void I_OPL_PlaySong(void *handle, boolean looping)
 
     file = handle;
 
+    // DoomPSP fix: no callbacks until the song and its channels are set up
+    // (InitChannel comes after the first callbacks are scheduled).
+    OPL_Lock();
+
     // Allocate track data.
 
     tracks = malloc(MIDI_NumTracks(file) * sizeof(opl_track_data_t));
@@ -1517,6 +1531,8 @@ static void I_OPL_PlaySong(void *handle, boolean looping)
     // behavior of the DMX library, and some of the higher-level code in
     // s_sound.c relies on this.
     OPL_SetPaused(0);
+
+    OPL_Unlock();
 }
 
 static void I_OPL_PauseSong(void)
@@ -1528,8 +1544,9 @@ static void I_OPL_PauseSong(void)
         return;
     }
 
-    // Pause OPL callbacks.
+    // Pause OPL callbacks. (DoomPSP fix: not while one is running.)
 
+    OPL_Lock();
     OPL_SetPaused(1);
 
     // Turn off all main instrument voices (not percussion).
@@ -1543,6 +1560,8 @@ static void I_OPL_PauseSong(void)
             VoiceKeyOff(&voices[i]);
         }
     }
+
+    OPL_Unlock();
 }
 
 static void I_OPL_ResumeSong(void)
@@ -1616,6 +1635,50 @@ static boolean IsMid(byte *mem, int len)
     return len > 4 && !memcmp(mem, "MThd", 4);
 }
 
+#ifdef __PSP__
+// Converts and loads in memory: the PSP has no /tmp, and a temporary file on
+// the memory stick would take time at every level start.
+
+static midi_file_t *LoadSong(byte *data, int len)
+{
+    midi_file_t *result = NULL;
+    MEMFILE *instream;
+    MEMFILE *outstream;
+    void *outbuf;
+    size_t outbuf_len;
+    void *probe;
+
+    // The events take 20 bytes each, at over 3 bytes of MUS data per event
+    // (400 KB for the longest songs). Better a silent song than an I_Error
+    // from I_Realloc.
+    probe = malloc(len * 8 + 64 * 1024);
+    if (probe == NULL)
+    {
+        fprintf(stderr, "I_OPL_RegisterSong: not enough memory\n");
+        return NULL;
+    }
+    free(probe);
+
+    if (IsMid(data, len))
+    {
+        return MIDI_LoadMemory(data, len);
+    }
+
+    instream = mem_fopen_read(data, len);
+    outstream = mem_fopen_write();
+
+    if (mus2mid(instream, outstream) == 0)
+    {
+        mem_get_buf(outstream, &outbuf, &outbuf_len);
+        result = MIDI_LoadMemory(outbuf, outbuf_len);
+    }
+
+    mem_fclose(instream);
+    mem_fclose(outstream);
+
+    return result;
+}
+#else
 static boolean ConvertMus(byte *musdata, int len, char *filename)
 {
     MEMFILE *instream;
@@ -1641,11 +1704,14 @@ static boolean ConvertMus(byte *musdata, int len, char *filename)
 
     return result;
 }
+#endif
 
 static void *I_OPL_RegisterSong(void *data, int len)
 {
     midi_file_t *result;
+#ifndef __PSP__
     char *filename;
+#endif
 
     if (!music_initialized)
     {
@@ -1654,6 +1720,9 @@ static void *I_OPL_RegisterSong(void *data, int len)
 
     OPL_Lock();
 
+#ifdef __PSP__
+    result = LoadSong(data, len);
+#else
     // MUS files begin with "MUS"
     // Reject anything which doesnt have this signature
 
@@ -1671,16 +1740,19 @@ static void *I_OPL_RegisterSong(void *data, int len)
     }
 
     result = MIDI_LoadFile(filename);
+#endif
 
     if (result == NULL)
     {
         fprintf(stderr, "I_OPL_RegisterSong: Failed to load MID.\n");
     }
 
+#ifndef __PSP__
     // remove file now
 
     M_remove(filename);
     free(filename);
+#endif
 
     OPL_Unlock();
 

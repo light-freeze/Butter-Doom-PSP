@@ -70,6 +70,11 @@ boolean S_MusicPlaying(void);
 // Stops the music fer sure.
 void S_StopMusic(void);
 
+#ifdef __PSP__
+// Start the current song again, after psp_force_midi changed.
+void S_PSPRestartMusic(void);
+#endif
+
 // Stop and resume music, during game PAUSE.
 void S_PauseSound(void);
 void S_ResumeSound(void);

@@ -44,7 +44,9 @@ static opl_driver_t *drivers[] =
 #ifdef _WIN32
     &opl_win32_driver,
 #endif
-#ifndef DISABLE_SDL2MIXER
+#ifdef __PSP__
+    &opl_psp_driver,
+#elif !defined(DISABLE_SDL2MIXER)
     &opl_sdl_driver,
 #endif // DISABLE_SDL2MIXER
     NULL
@@ -80,6 +82,11 @@ static opl_init_result_t InitDriver(opl_driver_t *_driver,
     // (it's done twice, like how Doom does it).
 
     driver = _driver;
+#ifdef __PSP__
+    // Always the emulated OPL2: nothing to detect.
+    init_stage_reg_writes = 0;
+    return OPL_INIT_OPL2;
+#endif
     init_stage_reg_writes = 1;
 
     result1 = OPL_Detect();
@@ -94,7 +101,9 @@ static opl_init_result_t InitDriver(opl_driver_t *_driver,
 
     init_stage_reg_writes = 0;
 
+#ifndef __PSP__
     printf("OPL_Init: Using driver '%s'.\n", driver->name);
+#endif
 
     return result2;
 }
@@ -233,6 +242,12 @@ unsigned int OPL_ReadStatus(void)
 
 void OPL_WriteRegister(int reg, int value)
 {
+#ifdef __PSP__
+    // The emulated chip needs no delays.
+    OPL_WritePort(reg & 0x100 ? OPL_REGISTER_PORT_OPL3 : OPL_REGISTER_PORT,
+                  reg);
+    OPL_WritePort(OPL_DATA_PORT, value);
+#else
     int i;
 
     if (reg & 0x100)
@@ -272,6 +287,7 @@ void OPL_WriteRegister(int reg, int value)
     {
         OPL_ReadStatus();
     }
+#endif
 }
 
 // Detect the presence of an OPL chip

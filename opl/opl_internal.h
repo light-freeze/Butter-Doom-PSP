@@ -65,6 +65,9 @@ extern opl_driver_t opl_openbsd_driver;
 extern opl_driver_t opl_win32_driver;
 #endif
 extern opl_driver_t opl_sdl_driver;
+#ifdef __PSP__
+extern opl_driver_t opl_psp_driver;     // psp/psp_opl.c
+#endif
 
 
 #endif /* #ifndef OPL_INTERNAL_H */

@@ -15,7 +15,8 @@ Version 1.2.0.
 - Analog stick movement and turning, with a precision zone for fine aiming and a faster turn at the edge of the stick.
 - Every button and analog stick direction can be remapped in-game (Options > Controls). Supports binding to all PSP system buttons except for Home.
 - Taking screenshots, not initially bound to any button.
-- Music from MP3 files, decoded by the PSP's own audio hardware.
+- Music from MP3 files, decoded by the PSP's own audio hardware. Songs without an MP3 file play from the WAD, as on an
+  AdLib sound card.
 - Suspend and resume support.
 - Sensible default controls. I find existing Doom ports don't have very natural controls. This control scheme maps strafe 
   to the shoulder buttons, and move/turn on thumbstick, which lets you move fluidly. I'm no pro Doom player, but I was
@@ -27,8 +28,9 @@ Version 1.2.0.
   PSP-2000, PSP-3000 and PSP Go, which get the extra RAM.
 - Your own copy of the game data (the WAD files). **No game data is included.** The Steam/GOG releases of
   Ultimate Doom, Doom II and Final Doom contain them.
-- MP3's of the music files. The PSP supports native MP3 decoding on the media engine processor, essential for
-  reaching the high performance target. You must furnish your own MP3 files, look at the Music Files section for a list
+- Optionally, MP3's of the music files. Without them the game plays the WAD's own music with an emulated AdLib card,
+  which takes some processor time. The PSP supports native MP3 decoding on the media engine processor, so
+  MP3 music is the fastest choice. You must furnish your own MP3 files, look at the Music Files section for a list
   of file names to use. I suggest music packs made with the Roland SC-55 sound module, which provides the most authentic
   recreation of Doom's music.
 
@@ -51,7 +53,7 @@ Version 1.2.0.
      unmodified; © id Software. The Doom tile runs it when `doom.wad` isn't there. Its saves and music share the
      `doom` folders. Add-on WADs can't be loaded over the shareware version.
 
-3. Add the music files (optional, but the games are silent without them). **No music is included**: you need your
+3. Add the music files (optional: songs without one play as AdLib music). **No MP3 files are included**: you need your
    own recordings of the soundtracks as MP3 files, named and placed as listed below.
 4. Start **Butter Doom** from the XMB's Game menu.
 
@@ -104,16 +106,21 @@ with the same 35 names as Doom II.
 
 ## Music
 
-Doom's music is MIDI, and the PSP has no MIDI synthesizer in this port, so **music needs a music pack**: one recording
-of each song. Without one, the games play silently (sound effects still work).
+The music in Doom's WAD files is a score, not a recording. Butter Doom plays a recording of each song if you add a
+music pack; any song without one is played from the WAD by an emulated AdLib (OPL2) sound card, as on many PCs of the
+time. That takes roughly 6% of the PSP's processor.
+
+To hear the AdLib music even where you have MP3 files, turn on **Options > Sound Volume > Force AdLib**. The current
+song starts again when you change it.
 
 The files and folders are listed under [Music files](#music-files) in the installation steps.
 
 - **Use MP3.** MP3 files are decoded by the PSP's media hardware and cost almost no CPU. `.ogg` and `.flac` also
   play, but are decoded in software and can slow the game down.
-- **Custom WADs** look in `music/<wad name>/` first, then in their base game's folder.
+- **Custom WADs** look in `music/<wad name>/` first, then in their base game's folder. A custom WAD's own songs
+  without a file play as AdLib music.
 
-The game picker plays each game's title track while it is highlighted.
+The game picker plays each game's title track while it is highlighted (MP3 files only).
 
 ## The game picker
 
@@ -247,7 +254,6 @@ Everything lives in `ms0:/PSP/GAME/DOOM/`:
 
 ## Known limitations
 
-- No MIDI or OPL (AdLib) music: music needs a music pack (see Music).
 - No multiplayer.
 - At 60 fps, scrolling wall textures, flickering lights and the automap still move at 35 fps.
 - Quit Game returns to the picker only on ARK-4; elsewhere it may exit to the XMB.
@@ -275,6 +281,8 @@ available at: https://github.com/light-freeze/Butter-Doom-PSP
 
 - [Chocolate Doom](https://www.chocolate-doom.org/) by Simon Howard and contributors (see `AUTHORS`), based on the
   Doom source code released by id Software.
+- AdLib emulation: DBOPL from [DOSBox](https://www.dosbox.com/), in the version of
+  [DOSBox Staging](https://www.dosbox-staging.org/), © The DOSBox Team, GNU GPL version 2 or later.
 - Brightness levels from [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom).
 - [SDL2](https://www.libsdl.org/), SDL2_mixer, libpng, zlib, libogg/libvorbis, libmodplug and the
   [pspdev](https://github.com/pspdev) PSP SDK.
