@@ -260,7 +260,11 @@ SDL2_mixer packages:
 ```
 ./build.sh          # EBOOT.PBP and dist/
 ./build.sh clean
+./build.sh release  # the release zip
 ```
+
+`release` needs the unmodified shareware v1.9 `doom1.wad` (its checksum is verified) at `../assets/DOOM1.WAD`, or give
+its path with `SHAREWARE_WAD=<path>`. No WAD files are kept in the repository.
 
 `build.ps1` runs the same build in WSL from Windows. The version number is `BUTTER_VERSION` in the `Makefile`.
 

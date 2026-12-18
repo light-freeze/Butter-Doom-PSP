@@ -9,3 +9,5 @@
 dist/
 *.tmp
 art.psar
+# Game data is never committed
+*.[wW][aA][dD]

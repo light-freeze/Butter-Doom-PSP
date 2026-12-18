@@ -97,3 +97,12 @@ dist: EBOOT.PBP
 	mkdir -p dist/PSP/GAME/DOOM
 	cp EBOOT.PBP dist/PSP/GAME/DOOM/
 	cp README.md COPYING.md AUTHORS dist/
+
+# The release zip: dist/ plus the shareware WAD, which has to be the
+# unmodified v1.9 (make_release.py checks it). No other WAD is included.
+SHAREWARE_WAD = ../assets/DOOM1.WAD
+RELEASE_ZIP = ../release/Butter-Doom-PSP-$(BUTTER_VERSION).zip
+
+.PHONY: release
+release: dist
+	python3 psp/make_release.py dist $(SHAREWARE_WAD) $(RELEASE_ZIP)
