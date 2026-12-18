@@ -54,7 +54,9 @@ static SDL_Joystick *joystick = NULL;
 // 8: (a 9-level gamma on D-pad up; usegamma was doubled.)
 // 9: Crispy's 18 gamma levels in psp_gamma (from usegamma); increase /
 // decrease gamma on D-pad up / down (if free).
-#define PSP_CONTROLS_VERSION 9
+// 10: vanilla_savegame_limit off (Freedoom's saves can exceed it).
+#define PSP_CONTROLS_VERSION 10
+#define PSP_CONTROLS_SAVELIMIT_VERSION 10
 #define PSP_CONTROLS_GAMMA9_VERSION 8
 #define PSP_CONTROLS_GAMMA_VERSION 9
 #define PSP_CONTROLS_UNBIND_VERSION 7
@@ -782,6 +784,12 @@ void I_InitJoystick(void)
         {
             psp_gamma = 9 + 2 * usegamma;   // 9: PSP_GAMMA_OFF
         }
+    }
+    if (psp_controls_version < PSP_CONTROLS_SAVELIMIT_VERSION)
+    {
+        extern int vanilla_savegame_limit;  // g_game.c
+
+        vanilla_savegame_limit = 0;
     }
     psp_controls_version = PSP_CONTROLS_VERSION;
 

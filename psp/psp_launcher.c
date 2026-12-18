@@ -46,22 +46,38 @@ typedef struct
 {
     const char *iwad;       // standard IWAD file name
     const char *name;       // folder name: saves/<name>/, music/<name>/
-    const char *title;      // full title
+    const char *title;      // full title, for the log
     const char *label;      // under the tile
     const char *music;      // music lump played while highlighted
-    const char *art;        // built-in pictures doom-condensed-<art> (label)
-                            // and doom-bigupper-<art> (title), psp_art.h
+    const char *shareware;  // run instead if iwad is missing, or NULL
+    const char *file;       // the file the tile runs (iwad or shareware)
     int present;
     char music_path[192];   // its music pack .mp3 (absolute), or ""
 } game_t;
 
+// The Doom tile falls back to the shareware doom1.wad, which shares Doom's
+// folders (D_SaveGameIWADName gives doom.wad for both).
 static game_t games[] =
 {
-    { "doom.wad",     "doom",     "DOOM",                               "DOOM",     "D_E1M1",   "doom" },
-    { "doom2.wad",    "doom2",    "DOOM II: HELL ON EARTH",             "DOOM II",  "D_IN_CIT", "doom-ii" },
-    { "tnt.wad",      "tnt",      "FINAL DOOM: TNT: EVILUTION",         "TNT",      "D_RUNNIN", "tnt" },
-    { "plutonia.wad", "plutonia", "FINAL DOOM: THE PLUTONIA EXPERIMENT", "PLUTONIA", "D_RUNNIN", "plutonia" },
+    { "doom.wad",     "doom",     "DOOM",                               "DOOM",     "D_E1M1",   "doom1.wad" },
+    { "doom2.wad",    "doom2",    "DOOM II: HELL ON EARTH",             "DOOM II",  "D_IN_CIT" },
+    { "tnt.wad",      "tnt",      "FINAL DOOM: TNT: EVILUTION",         "TNT",      "D_RUNNIN" },
+    { "plutonia.wad", "plutonia", "FINAL DOOM: THE PLUTONIA EXPERIMENT", "PLUTONIA", "D_RUNNIN" },
 };
+
+// The tile runs the shareware WAD (no -file over it: vanilla refuses).
+static int IsShareware(int i)
+{
+    return games[i].shareware != NULL && games[i].file == games[i].shareware;
+}
+
+// name is one of the tile's files.
+static int IsGameFile(int i, const char *name)
+{
+    return strcasecmp(name, games[i].iwad) == 0
+        || (games[i].shareware != NULL
+            && strcasecmp(name, games[i].shareware) == 0);
+}
 
 #define NUM_GAMES ((int) (sizeof(games) / sizeof(games[0])))
 
@@ -73,14 +89,17 @@ static game_t games[] =
 #define BUF_W       512     // display line stride in pixels
 
 // Layout.
-#define TILE_W      104     // 4:3, like the title screens
-#define TILE_H      78
-#define TILE_GAP    12
-#define TILE_X0     ((SCREEN_W - (4 * TILE_W + 3 * TILE_GAP)) / 2)
-#define TILE_Y      74
+#define TILE_W      72      // 4:3, like the title screens
+#define TILE_H      54
+#define TILE_GAP    6
+#define TILE_X0     ((SCREEN_W - (NUM_GAMES * TILE_W \
+                                  + (NUM_GAMES - 1) * TILE_GAP)) / 2)
+#define TILE_Y      (SCREEN_H - 6 - TILE_H)     // 6 px from the bottom (user, 2026-12-18)
 #define TILE_RAISE  6       // the selected tile sits this much higher
 #define BORDER      3
-#define HINT_CY     252     // centre row of the button hints
+#define HINT_CY     252     // centre row of the custom list's button hints
+#define TOP_HINT_CY 20      // the picker's hint, top right (user, 2026-12-17)
+#define MESSAGE_CY  168     // "no game found", above the tiles
 
 // Colours are 0xAABBGGRR (the PSP's 8888 layout, PNG RGBA bytes too).
 #define RGB(r, g, b) (0xFF000000u | ((b) << 16) | ((g) << 8) | (r))
@@ -101,7 +120,7 @@ typedef struct
 
 typedef struct
 {
-    image_t backdrop;       // SCREEN_W x SCREEN_H
+    image_t backdrop;       // the whole picture, at most SCREEN_W x SCREEN_H
     image_t tile;           // TILE_W x TILE_H
 } game_art_t;
 
@@ -113,12 +132,6 @@ static const char *const backdrop_art[NUM_GAMES] =
 {
     "doom_bg", "doom_2_bg", "tnt_bg", "plutonia_bg",
 };
-
-// The heading and the selected game's title (psp_art.h), at Doom's pixel
-// size, shown at 2x (two screen pixels per Doom pixel, like the 2x text they
-// replace). Each falls back to the HUD font if missing.
-static psp_art_image_t heading_img;
-static psp_art_image_t title_img[NUM_GAMES];
 
 // Doom's HUD font, '!' to '_' (STCFN033-095).
 #define FONT_FIRST  33
@@ -190,7 +203,7 @@ static int ReadLastGame(void)
     ReadLastFile(buf, sizeof(buf));
     for (i = 0; i < NUM_GAMES; ++i)
     {
-        if (strcmp(buf, games[i].iwad) == 0)
+        if (IsGameFile(i, buf))
         {
             return i;
         }
@@ -556,43 +569,6 @@ static void Blit(const image_t *img, int x, int y, int num)
     }
 }
 
-// A built-in picture centred on column cx with its top at y, alpha-blended,
-// brightness num/256. Returns 0 (drawing nothing) if it isn't loaded.
-static int BlitArtCentred(const psp_art_image_t *img, int cx, int y, int num)
-{
-    int x0 = cx - img->w / 2, i, j;
-
-    if (img->pix == NULL)
-    {
-        return 0;
-    }
-
-    for (j = 0; j < img->h; ++j)
-    {
-        if (y + j < 0 || y + j >= SCREEN_H)
-        {
-            continue;
-        }
-        for (i = 0; i < img->w; ++i)
-        {
-            pixel32 c = img->pix[j * img->w + i], *d;
-            unsigned int a = c >> 24, r, g, b;
-
-            if (a == 0 || x0 + i < 0 || x0 + i >= SCREEN_W)
-            {
-                continue;
-            }
-            c = Scale(c, num);
-            d = &canvas[(y + j) * BUF_W + x0 + i];
-            r = ((c & 0xFF) * a + (*d & 0xFF) * (255 - a)) / 255;
-            g = (((c >> 8) & 0xFF) * a + ((*d >> 8) & 0xFF) * (255 - a)) / 255;
-            b = (((c >> 16) & 0xFF) * a + ((*d >> 16) & 0xFF) * (255 - a)) / 255;
-            *d = RGB(r, g, b);
-        }
-    }
-    return 1;
-}
-
 static int GlyphWidth(int ch, int scale)
 {
     if (have_font)
@@ -723,6 +699,7 @@ static void DrawTextCentred(int cx, int y, const char *s, int scale, int num)
 #define HINT_TEXT_DY    (-7 * HINT_SCALE / 2)
 #define COLOR_BADGE     RGB(0x3A, 0x40, 0x4C)
 #define COLOR_CROSS     RGB(0x8C, 0xB8, 0xFF)
+#define COLOR_CIRCLE    RGB(0xFF, 0x70, 0x70)
 #define COLOR_TRIANGLE  RGB(0x55, 0xE0, 0xB0)
 #define COLOR_DPAD_LIT  RGB(0xEC, 0xEE, 0xF2)
 #define COLOR_DPAD_DIM  RGB(0x6A, 0x70, 0x7C)
@@ -857,6 +834,27 @@ static int DrawTriangleIcon(int x, int cy, int size)
     Capsule(x0, y0, x1, y1, th, COLOR_TRIANGLE);
     Capsule(x1, y1, x2, y2, th, COLOR_TRIANGLE);
     Capsule(x2, y2, x0, y0, th, COLOR_TRIANGLE);
+    return size;
+}
+
+// The Circle button: a ring (Remapper's). Returns its width.
+static int DrawCircleIcon(int x, int cy, int size)
+{
+    int r = (size + 1) / 2, i, j;
+    float cx = x + r, th = 1.0f;            // stroke half-width
+    float ring = Round(r * 0.6f) - th;      // the stroke's centre line
+
+    Capsule(cx, cy, cx, cy, r, COLOR_BADGE);
+    for (j = cy - r; j < cy + r; ++j)
+    {
+        for (i = x; i < x + 2 * r; ++i)
+        {
+            float dx = i + 0.5f - cx, dy = j + 0.5f - cy;
+            float d = fabsf(sqrtf(dx * dx + dy * dy) - ring);
+
+            BlendPixel(i, j, COLOR_CIRCLE, th + 0.5f - d);
+        }
+    }
     return size;
 }
 
@@ -1025,9 +1023,10 @@ static int DrawPill(const char *label, int x, int cy, int size, int draw)
     return w;
 }
 
-// A hint line like Remapper's: "{X}" is the Cross glyph, any other {NAME}
-// a rounded label, a run of two or more spaces the gap between hint groups,
-// the rest text in the HUD font. Returns its width.
+// A hint line like Remapper's: "{X}", "{O}" and "{T}" are button glyphs,
+// "{LR}" and "{UD}" the D-pad, any other {NAME} a rounded label, a run of
+// two or more spaces the gap between hint groups, the rest text in the HUD
+// font. Returns its width.
 static int HintsLayout(const char *s, int x, int cy, int num, int draw)
 {
     int x0 = x;
@@ -1056,6 +1055,10 @@ static int HintsLayout(const char *s, int x, int cy, int num, int draw)
             if (strcmp(buf, "X") == 0)
             {
                 x += draw ? DrawCrossIcon(x, cy, ICON_PX) : ICON_PX;
+            }
+            else if (strcmp(buf, "O") == 0)
+            {
+                x += draw ? DrawCircleIcon(x, cy, ICON_PX) : ICON_PX;
             }
             else if (strcmp(buf, "T") == 0)
             {
@@ -1114,6 +1117,12 @@ static void DrawHints(int cx, int cy, const char *s, int num)
     HintsLayout(s, cx - HintsLayout(s, 0, cy, num, 0) / 2, cy, num, 1);
 }
 
+// Hints ending at x right.
+static void DrawHintsRight(int right, int cy, const char *s, int num)
+{
+    HintsLayout(s, right - HintsLayout(s, 0, cy, num, 0), cy, num, 1);
+}
+
 // The canvas to the display (uncached VRAM: no cache to write back).
 static void Show(void)
 {
@@ -1128,25 +1137,14 @@ static void DrawScreen(int selected, int any)
 {
     int i;
 
-    // Backdrop: the selected game's background.
+    // Backdrop: the selected game's picture, whole and centred on black
+    // (user, 2026-12-17; it was cropped to fill the screen).
+    FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
     if (selected >= 0 && art[selected].backdrop.pix != NULL)
     {
-        for (i = 0; i < SCREEN_H; ++i)
-        {
-            memcpy(canvas + i * BUF_W, art[selected].backdrop.pix + i * SCREEN_W,
-                   SCREEN_W * sizeof(pixel32));
-        }
-    }
-    else
-    {
-        FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
-    }
+        const image_t *b = &art[selected].backdrop;
 
-    // Centred on the row the text used (centre y 31).
-    if (!BlitArtCentred(&heading_img, SCREEN_W / 2, 31 - heading_img.h / 2,
-                        256))
-    {
-        DrawTextCentred(SCREEN_W / 2, 24, "CHOOSE YOUR GAME", 2, 256);
+        Blit(b, (SCREEN_W - b->w) / 2, (SCREEN_H - b->h) / 2, 256);
     }
 
     for (i = 0; i < NUM_GAMES; ++i)
@@ -1183,34 +1181,22 @@ static void DrawScreen(int selected, int any)
         }
     }
 
-    if (selected >= 0)
-    {
-        const char *t = games[selected].title;
-        int scale = TextWidth(t, 2) <= SCREEN_W - 20 ? 2 : 1;
-
-        // Centred on the row the text used (centre y 203).
-        if (!BlitArtCentred(&title_img[selected], SCREEN_W / 2,
-                            203 - title_img[selected].h / 2, 256))
-        {
-            DrawTextCentred(SCREEN_W / 2, 196, t, scale, 256);
-        }
-        DrawHints(SCREEN_W / 2, HINT_CY,
-                  "{LR}SELECT  {X}START  {T}CUSTOM WADS", 170);
-    }
-
     if (!any)
     {
-        DrawTextCentred(SCREEN_W / 2, 196,
+        DrawTextCentred(SCREEN_W / 2, MESSAGE_CY - 14,
                         "NO GAME FOUND. COPY DOOM.WAD, DOOM2.WAD,", 1, 256);
-        DrawTextCentred(SCREEN_W / 2, 210,
+        DrawTextCentred(SCREEN_W / 2, MESSAGE_CY,
                         "TNT.WAD OR PLUTONIA.WAD TO PSP/GAME/DOOM/", 1, 256);
-        DrawHints(SCREEN_W / 2, HINT_CY, "{T}CUSTOM WADS", 170);
     }
 
-    // The version, small and dim in the bottom-right corner.
+    // Only the custom WAD list's button, in the top-right corner (as far
+    // from the right edge as from the top: the hint row starts at y 12).
+    DrawHintsRight(SCREEN_W - (TOP_HINT_CY - ICON_PX / 2), TOP_HINT_CY,
+                   "{T}CUSTOM WADS", 170);
+
+    // The version, small and dim in the top-left corner.
     text_white = 1;
-    DrawText(SCREEN_W - 6 - TextWidth("V" BUTTER_VERSION, 1), SCREEN_H - 12,
-             "V" BUTTER_VERSION, 1, 110);
+    DrawText(6, 5, "V" BUTTER_VERSION, 1, 110);
     text_white = 0;
 
     Show();
@@ -1540,6 +1526,8 @@ static void PlayMusic(int selected)
 
 static void LoadArt(int i)
 {
+    psp_art_image_t bg;
+    int n;
     image_t src;
     char path[64];
     wad_t wad;
@@ -1554,7 +1542,7 @@ static void LoadArt(int i)
         have_src = 1;
     }
 
-    if (games[i].present && WadOpen(&wad, games[i].iwad))
+    if (games[i].present && WadOpen(&wad, games[i].file))
     {
         pixel32 pal[256];
         int size;
@@ -1596,53 +1584,63 @@ static void LoadArt(int i)
         }
     }
 
-    art[i].backdrop.w = SCREEN_W;
-    art[i].backdrop.h = SCREEN_H;
-    art[i].backdrop.pix = malloc(SCREEN_W * SCREEN_H * sizeof(pixel32));
-    if (art[i].backdrop.pix != NULL)
+    // The backdrop: a built-in background full-screen, else the whole
+    // picture as large as fits (a TITLEPIC: 363x272, 4:3 as in the game;
+    // user, 2026-12-17: it was cropped to fill the screen).
+    art[i].backdrop.pix = NULL;
+    if (PSP_ArtLoad(backdrop_art[i], 1, 1, &bg))
     {
-        psp_art_image_t bg;
-        int n;
-
-        if (PSP_ArtLoad(backdrop_art[i], 1, 1, &bg))
+        art[i].backdrop.w = SCREEN_W;
+        art[i].backdrop.h = SCREEN_H;
+        art[i].backdrop.pix = malloc(SCREEN_W * SCREEN_H * sizeof(pixel32));
+        // The user's background as drawn: the middle 480x272 if it is
+        // that size or larger (doom_2_bg is 482 wide), else scaled.
+        if (art[i].backdrop.pix != NULL && bg.w >= SCREEN_W
+         && bg.h >= SCREEN_H)
         {
-            // The user's background as drawn: the middle 480x272 if it is
-            // that size or larger (doom_2_bg is 482 wide), else scaled.
-            if (bg.w >= SCREEN_W && bg.h >= SCREEN_H)
-            {
-                int x0 = (bg.w - SCREEN_W) / 2, y0 = (bg.h - SCREEN_H) / 2;
+            int x0 = (bg.w - SCREEN_W) / 2, y0 = (bg.h - SCREEN_H) / 2;
 
-                for (n = 0; n < SCREEN_H; ++n)
-                {
-                    memcpy(art[i].backdrop.pix + n * SCREEN_W,
-                           bg.pix + (y0 + n) * bg.w + x0,
-                           SCREEN_W * sizeof(pixel32));
-                }
-            }
-            else
+            for (n = 0; n < SCREEN_H; ++n)
             {
-                image_t im;
-
-                memset(&im, 0, sizeof(im));
-                im.w = bg.w;
-                im.h = bg.h;
-                im.aspect = (float) bg.w / bg.h;
-                im.pix = bg.pix;
-                ResampleCover(&im, art[i].backdrop.pix, SCREEN_W, SCREEN_H,
-                              SCREEN_W);
+                memcpy(art[i].backdrop.pix + n * SCREEN_W,
+                       bg.pix + (y0 + n) * bg.w + x0,
+                       SCREEN_W * sizeof(pixel32));
             }
-            PSP_ArtFree(&bg);
         }
-        else if (have_src)
+        else if (art[i].backdrop.pix != NULL)
         {
-            // The tile's picture (the WAD's TITLEPIC), at full brightness.
-            ResampleCover(&src, art[i].backdrop.pix, SCREEN_W, SCREEN_H,
+            image_t im;
+
+            memset(&im, 0, sizeof(im));
+            im.w = bg.w;
+            im.h = bg.h;
+            im.aspect = (float) bg.w / bg.h;
+            im.pix = bg.pix;
+            ResampleCover(&im, art[i].backdrop.pix, SCREEN_W, SCREEN_H,
                           SCREEN_W);
+        }
+        PSP_ArtFree(&bg);
+    }
+    else if (have_src)
+    {
+        int w = SCREEN_W, h = SCREEN_H;
+
+        if (src.aspect >= (float) SCREEN_W / SCREEN_H)
+        {
+            h = (int) (SCREEN_W / src.aspect + 0.5f);
         }
         else
         {
-            free(art[i].backdrop.pix);
-            art[i].backdrop.pix = NULL;
+            w = (int) (SCREEN_H * src.aspect + 0.5f);
+        }
+        art[i].backdrop.w = w < 1 ? 1 : w;
+        art[i].backdrop.h = h < 1 ? 1 : h;
+        art[i].backdrop.pix = malloc(art[i].backdrop.w * art[i].backdrop.h
+                                     * sizeof(pixel32));
+        if (art[i].backdrop.pix != NULL)
+        {
+            ResampleCover(&src, art[i].backdrop.pix, art[i].backdrop.w,
+                          art[i].backdrop.h, art[i].backdrop.w);
         }
     }
 
@@ -1658,9 +1656,7 @@ static void FreeArt(void)
         free(art[i].tile.pix);
         free(art[i].backdrop.pix);
         art[i].tile.pix = art[i].backdrop.pix = NULL;
-        PSP_ArtFree(&title_img[i]);
     }
-    PSP_ArtFree(&heading_img);
     for (i = 0; i < FONT_COUNT; ++i)
     {
         free(font[i].pix);
@@ -1691,10 +1687,10 @@ static int Step(int i, int dir)
 }
 
 //
-// Custom WADs (Triangle): every .wad in the EBOOT folder by name. An IWAD
-// runs on its own; a PWAD over doom2.wad (or TNT/Plutonia) if it has MAPxx
-// maps, over doom.wad if it has ExMy maps, else over the game highlighted
-// on the tiles.
+// Custom WADs (Triangle): every .wad in the EBOOT folder by name, except
+// the tiles' games. An IWAD runs on its own; a PWAD over doom2.wad (or
+// TNT/Plutonia) if it has MAPxx maps, over doom.wad if it has ExMy maps,
+// else over the game highlighted on the tiles.
 //
 
 #define LIST_X          56
@@ -1720,19 +1716,36 @@ static int CustomCompare(const void *a, const void *b)
                       ((const custom_t *) b)->file);
 }
 
-// The present game with index first in the list, else -1.
+// The present game with index first in the list, else -1. Not the shareware
+// WAD: no PWAD over it.
 static int FirstPresent(const int *order, int n)
 {
     int i;
 
     for (i = 0; i < n; ++i)
     {
-        if (games[order[i]].present)
+        if (games[order[i]].present && !IsShareware(order[i]))
         {
             return order[i];
         }
     }
     return -1;
+}
+
+// The file is a tile's game: doom1.wad too, even while the Doom tile runs
+// doom.wad (user, 2026-12-18: no reason to play it then).
+static int IsTileFile(const char *name)
+{
+    int i;
+
+    for (i = 0; i < NUM_GAMES; ++i)
+    {
+        if (IsGameFile(i, name))
+        {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int ScanCustom(custom_t **out, int highlighted)
@@ -1765,7 +1778,7 @@ static int ScanCustom(custom_t **out, int highlighted)
 
         if (len < 5 || len >= sizeof(c->file)
          || strcasecmp(name + len - 4, ".wad") != 0
-         || !FileExists(name) || !WadOpen(&wad, name))
+         || !FileExists(name) || IsTileFile(name) || !WadOpen(&wad, name))
         {
             continue;
         }
@@ -1820,7 +1833,12 @@ static int ScanCustom(custom_t **out, int highlighted)
             else
             {
                 c->base = highlighted;
-                c->need = "AN IWAD";
+                c->need = highlighted >= 0 && IsShareware(highlighted)
+                        ? "DOOM.WAD" : "AN IWAD";
+            }
+            if (c->base >= 0 && IsShareware(c->base))
+            {
+                c->base = -1;
             }
         }
         ++n;
@@ -1856,30 +1874,20 @@ static void DrawCustomList(const custom_t *list, int n, int sel, int top,
 {
     int i;
 
-    // The highlighted game's background, dimmed under the list.
+    // The highlighted game's picture, dimmed under the list.
+    FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
     if (highlighted >= 0 && art[highlighted].backdrop.pix != NULL)
     {
-        for (i = 0; i < SCREEN_H; ++i)
-        {
-            int x;
+        const image_t *b = &art[highlighted].backdrop;
 
-            for (x = 0; x < SCREEN_W; ++x)
-            {
-                canvas[i * BUF_W + x] =
-                    Scale(art[highlighted].backdrop.pix[i * SCREEN_W + x], 90);
-            }
-        }
-    }
-    else
-    {
-        FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
+        Blit(b, (SCREEN_W - b->w) / 2, (SCREEN_H - b->h) / 2, 90);
     }
 
     DrawTextCentred(SCREEN_W / 2, 24, "CUSTOM WADS", 2, 256);
 
     if (n == 0)
     {
-        DrawTextCentred(SCREEN_W / 2, 110, "NO WAD FILES FOUND.", 1, 256);
+        DrawTextCentred(SCREEN_W / 2, 110, "NO CUSTOM WADS FOUND.", 1, 256);
         DrawTextCentred(SCREEN_W / 2, 124,
                         "COPY WADS TO PSP/GAME/DOOM/", 1, 256);
     }
@@ -1935,12 +1943,12 @@ static void DrawCustomList(const custom_t *list, int n, int sel, int top,
                   COLOR_BORDER);
     }
 
-    DrawHints(SCREEN_W / 2, HINT_CY, "{UD}SELECT  {X}START  {T}BACK", 170);
+    DrawHints(SCREEN_W / 2, HINT_CY, "{UD}SELECT  {X}START  {O}BACK", 170);
     Show();
 }
 
-// The custom list until Triangle (returns -1) or a choice (its index in
-// *listp, which the caller frees).
+// The custom list until Circle or Triangle (returns -1) or a choice (its
+// index in *listp, which the caller frees).
 static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
                          int highlighted)
 {
@@ -1987,7 +1995,7 @@ static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
             armed = 0;
         }
 
-        if (pressed & PSP_CTRL_TRIANGLE)
+        if (pressed & (PSP_CTRL_CIRCLE | PSP_CTRL_TRIANGLE))
         {
             PlaySound(&snd_move);
             return -1;
@@ -2046,7 +2054,13 @@ const char *PSP_ChooseGame(void)
 
     for (i = 0; i < NUM_GAMES; ++i)
     {
-        games[i].present = FileExists(games[i].iwad);
+        games[i].file = games[i].iwad;
+        if (!FileExists(games[i].iwad) && games[i].shareware != NULL
+         && FileExists(games[i].shareware))
+        {
+            games[i].file = games[i].shareware;
+        }
+        games[i].present = FileExists(games[i].file);
         any |= games[i].present;
     }
 
@@ -2079,13 +2093,8 @@ const char *PSP_ChooseGame(void)
 
     for (i = 0; i < NUM_GAMES; ++i)
     {
-        char name[48];
-
         LoadArt(i);
-        snprintf(name, sizeof(name), "doom-bigupper-%s", games[i].art);
-        PSP_ArtLoad(name, 2, 1, &title_img[i]);
     }
-    PSP_ArtLoad("doom-square-choose-game", 2, 1, &heading_img);
 
     i = ReadLastGame();
     if (i >= 0 && games[i].present)
@@ -2133,13 +2142,13 @@ const char *PSP_ChooseGame(void)
                 const custom_t *e = &list[c];
 
                 snprintf(chosen, sizeof(chosen), "%s",
-                         e->iwad ? e->file : games[e->base].iwad);
+                         e->iwad ? e->file : games[e->base].file);
                 WriteLastFile(e->file);
 
-                // The four IWADs keep their own folders.
+                // The standard IWADs keep their own folders.
                 for (i = 0; i < NUM_GAMES; ++i)
                 {
-                    if (strcasecmp(e->file, games[i].iwad) == 0)
+                    if (IsGameFile(i, e->file))
                     {
                         break;
                     }
@@ -2215,10 +2224,10 @@ const char *PSP_ChooseGame(void)
         }
     }
 
-    WriteLastFile(games[selected].iwad);
+    WriteLastFile(games[selected].file);
     printf("Launcher: starting %s (%s)\n", games[selected].title,
-           games[selected].iwad);
-    snprintf(chosen, sizeof(chosen), "%s", games[selected].iwad);
+           games[selected].file);
+    snprintf(chosen, sizeof(chosen), "%s", games[selected].file);
 
 start:
     // Until the engine's video takes over.

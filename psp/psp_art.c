@@ -149,7 +149,8 @@ static void Span(int d, int num, int den, int limit, int *i0, int *i1,
 }
 
 static void ScaleDown(const unsigned int *src, int sw, int sh,
-                      unsigned int *dst, int dw, int dh, int num, int den)
+                      unsigned int *dst, int dw, int dh,
+                      int xnum, int xden, int ynum, int yden)
 {
     int x, y, i, j;
 
@@ -158,7 +159,7 @@ static void ScaleDown(const unsigned int *src, int sw, int sh,
         int j0, j1;
         float wy0, wy1;
 
-        Span(y, num, den, sh, &j0, &j1, &wy0, &wy1);
+        Span(y, ynum, yden, sh, &j0, &j1, &wy0, &wy1);
 
         for (x = 0; x < dw; ++x)
         {
@@ -166,7 +167,7 @@ static void ScaleDown(const unsigned int *src, int sw, int sh,
             float wx0, wx1;
             float r = 0, g = 0, b = 0, a = 0, total = 0;
 
-            Span(x, num, den, sw, &i0, &i1, &wx0, &wx1);
+            Span(x, xnum, xden, sw, &i0, &i1, &wx0, &wx1);
 
             for (j = j0; j < j1; ++j)
             {
@@ -205,13 +206,20 @@ static void ScaleDown(const unsigned int *src, int sw, int sh,
 
 int PSP_ArtLoad(const char *name, int num, int den, psp_art_image_t *img)
 {
+    return PSP_ArtLoadXY(name, num, den, num, den, img);
+}
+
+int PSP_ArtLoadXY(const char *name, int xnum, int xden, int ynum, int yden,
+                  psp_art_image_t *img)
+{
     unsigned char *data;
     unsigned int size;
     png_image png;
     unsigned int *full;
 
     memset(img, 0, sizeof(*img));
-    if (num <= 0 || den <= 0 || (data = ReadPng(name, &size)) == NULL)
+    if (xnum <= 0 || xden <= 0 || ynum <= 0 || yden <= 0
+        || (data = ReadPng(name, &size)) == NULL)
     {
         return 0;
     }
@@ -235,7 +243,7 @@ int PSP_ArtLoad(const char *name, int num, int den, psp_art_image_t *img)
     }
     free(data);
 
-    if (num == den)
+    if (xnum == xden && ynum == yden)
     {
         img->w = png.width;
         img->h = png.height;
@@ -243,13 +251,13 @@ int PSP_ArtLoad(const char *name, int num, int den, psp_art_image_t *img)
         return 1;
     }
 
-    img->w = (png.width * num + den - 1) / den;
-    img->h = (png.height * num + den - 1) / den;
+    img->w = (png.width * xnum + xden - 1) / xden;
+    img->h = (png.height * ynum + yden - 1) / yden;
     img->pix = malloc(img->w * img->h * sizeof(unsigned int));
     if (img->pix != NULL)
     {
         ScaleDown(full, png.width, png.height, img->pix, img->w, img->h,
-                  num, den);
+                  xnum, xden, ynum, yden);
     }
     free(full);
     return img->pix != NULL;
@@ -283,11 +291,17 @@ static int NearestColour(unsigned int c, const unsigned char *pal, int avoid)
 void *PSP_ArtPatch(const char *name, int num, int den,
                    const unsigned char *playpal, int avoid_index)
 {
+    return PSP_ArtPatchXY(name, num, den, num, den, playpal, avoid_index);
+}
+
+void *PSP_ArtPatchXY(const char *name, int xnum, int xden, int ynum, int yden,
+                     const unsigned char *playpal, int avoid_index)
+{
     psp_art_image_t img;
     unsigned char *patch, *p;
     int x, y, size;
 
-    if (!PSP_ArtLoad(name, num, den, &img))
+    if (!PSP_ArtLoadXY(name, xnum, xden, ynum, yden, &img))
     {
         return NULL;
     }

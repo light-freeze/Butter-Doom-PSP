@@ -269,7 +269,13 @@ static char     savedescription[32];
 mobj_t*		bodyque[BODYQUESIZE]; 
 int		bodyqueslot; 
  
+#ifdef __PSP__
+// Off: a save over vanilla's size stopped the game with I_Error (Freedoom's
+// larger maps can exceed it). i_joystick.c turns it off in older configs.
+int             vanilla_savegame_limit = 0;
+#else
 int             vanilla_savegame_limit = 1;
+#endif
 int             vanilla_demo_limit = 1;
  
 int G_CmdChecksum (ticcmd_t* cmd) 

@@ -73,6 +73,12 @@
 // doesn't crowd the entry above (its picture is taller than the others).
 // User-tuned: 3, then 2 px higher.
 #define PSP_CONTROLS_ENTRY_DROP 1
+// Freedoom (user, 2026-12-17): its Always Run picture sits 2 px higher and
+// Controls 1 px (the skull follows), and On/Off goes 16 px further right: Freedoom's M_MSGON/M_MSGOFF
+// have a left offset of 20 (Doom's 0), so they ran into "Always Run".
+#define PSP_FREEDOOM_RUN_RAISE (gamevariant == freedoom ? 2 : 0)
+#define PSP_FREEDOOM_CONTROLS_RAISE (gamevariant == freedoom ? 1 : 0)
+#define PSP_FREEDOOM_ONOFF_NUDGE (gamevariant == freedoom ? 16 : 0)
 
 // Native widescreen ignores the screen size, so the Options menu drops
 // "Screen Size" and its slider row (M_Init, M_DrawOptions).
@@ -84,6 +90,14 @@ static boolean psp_no_screensize;
 static patch_t *psp_controls_patch;
 static patch_t *psp_alwaysrun_patch;
 static patch_t *psp_controls_title_patch;
+static patch_t *psp_help_title_patch;   // Read This! page title
+
+// Shareware: Read This! is HELP2 then the controls page (M_Init).
+static boolean psp_help_two_pages;
+#define PSP_JOYB_L 9            // SDL_CONTROLLER_BUTTON_LEFTSHOULDER
+#define PSP_JOYB_R 10           // SDL_CONTROLLER_BUTTON_RIGHTSHOULDER
+#define PSP_JOYB_DPAD_LEFT 13   // SDL_CONTROLLER_BUTTON_DPAD_LEFT
+#define PSP_JOYB_DPAD_RIGHT 14  // SDL_CONTROLLER_BUTTON_DPAD_RIGHT
 #endif
 
 
@@ -283,6 +297,7 @@ static void M_DrawReadThis1(void);
 static void M_DrawReadThis2(void);
 #ifdef __PSP__
 static void M_DrawPSPHelp(void);
+static void M_PSPHelpPageHint(int button);
 #endif
 static void M_DrawNewGame(void);
 static void M_DrawEpisode(void);
@@ -1145,6 +1160,12 @@ void M_DrawReadThis1(void)
     inhelpscreens = true;
 
     V_DrawPatchDirect(0, 0, W_CacheLumpName(DEH_String("HELP2"), PU_CACHE));
+#ifdef __PSP__
+    if (psp_help_two_pages)
+    {
+        M_PSPHelpPageHint(PSP_JOYB_DPAD_RIGHT);     // on to the controls page
+    }
+#endif
 }
 
 
@@ -1346,9 +1367,11 @@ void M_DrawOptions(void)
 
         if (psp_alwaysrun_patch != NULL)
         {
-            V_DrawPatchDirect(x, y + PSP_CONTROLS_ENTRY_DROP,
+            V_DrawPatchDirect(x, y + PSP_CONTROLS_ENTRY_DROP
+                                   - PSP_FREEDOOM_RUN_RAISE,
                               psp_alwaysrun_patch);
             x += SHORT(psp_alwaysrun_patch->width) + 6;    // no colon
+            x += PSP_FREEDOOM_ONOFF_NUDGE;
         }
         else
         {
@@ -1368,7 +1391,8 @@ void M_DrawOptions(void)
 
         if (psp_controls_patch != NULL)
         {
-            V_DrawPatchDirect(OptionsDef.x, y + PSP_CONTROLS_ENTRY_DROP,
+            V_DrawPatchDirect(OptionsDef.x, y + PSP_CONTROLS_ENTRY_DROP
+                                              - PSP_FREEDOOM_CONTROLS_RAISE,
                               psp_controls_patch);
         }
         else
@@ -2671,6 +2695,51 @@ static int M_PSPHelpMoves(int x, int right, int y)
     return y;
 }
 
+// Shareware's two Read This! pages (user, 2026-12-17): the button that
+// turns the page, at twice the size, outside the page beside its bottom
+// corner: D-pad right beside the first page, 8 screen pixels from its edge,
+// D-pad left beside the second, 16 (that page's background is wider), both
+// 4 above the bottom (PSPVideo_SetSideLabel). The glyph is drawn at 1x into
+// a scratch screen (I_VideoBuffer pointed at it), then doubled.
+#define PSP_HELP_PAGE_HINT_GAP_RIGHT  8
+#define PSP_HELP_PAGE_HINT_GAP_LEFT   16
+#define PSP_HELP_PAGE_HINT_GAP_BOTTOM 4
+
+static void M_PSPHelpPageHint(int button)
+{
+    static byte scratch[SCREENWIDTH * SCREENHEIGHT];
+    static byte big[PSPVIDEO_LABEL_W * PSPVIDEO_LABEL_H];
+    pixel_t *screen = I_VideoBuffer;
+    int right = 40, top = 4;        // glyph rows top..top+10
+    int w, x, y;
+
+    M_PSPHelpInit();
+    memset(scratch, PSP_TRANSPARENT_INDEX, SCREENWIDTH * (top + 16));
+    I_VideoBuffer = scratch;
+    w = M_PSPDrawButton(button, right, top + PSP_GLYPH_SIZE / 2 - 3);
+    I_VideoBuffer = screen;
+
+    if (w <= 0 || w * 2 > PSPVIDEO_LABEL_W
+     || PSP_GLYPH_SIZE * 2 > PSPVIDEO_LABEL_H)
+    {
+        return;
+    }
+    for (y = 0; y < PSP_GLYPH_SIZE * 2; ++y)
+    {
+        for (x = 0; x < w * 2; ++x)
+        {
+            big[y * w * 2 + x] =
+                scratch[(top + y / 2) * SCREENWIDTH + right - w + x / 2];
+        }
+    }
+    PSPVideo_SetSideLabel(big, w * 2, PSP_GLYPH_SIZE * 2,
+                          button == PSP_JOYB_DPAD_RIGHT,
+                          button == PSP_JOYB_DPAD_RIGHT
+                              ? PSP_HELP_PAGE_HINT_GAP_RIGHT
+                              : PSP_HELP_PAGE_HINT_GAP_LEFT,
+                          PSP_HELP_PAGE_HINT_GAP_BOTTOM, PSP_TRANSPARENT_INDEX);
+}
+
 static void M_DrawPSPHelp(void)
 {
     const byte *flat;
@@ -2703,12 +2772,12 @@ static void M_DrawPSPHelp(void)
     }
     PSPVideo_SetPanel(shaded, PSP_HELP_PANEL);
 
-    if (psp_controls_title_patch != NULL)
+    if (psp_help_title_patch != NULL)
     {
-        V_DrawPatchDirect(160 - SHORT(psp_controls_title_patch->width) / 2,
+        V_DrawPatchDirect(160 - SHORT(psp_help_title_patch->width) / 2,
                           PSP_HELP_TITLE_Y
-                              - SHORT(psp_controls_title_patch->height) / 2,
-                          psp_controls_title_patch);
+                              - SHORT(psp_help_title_patch->height) / 2,
+                          psp_help_title_patch);
     }
     else
     {
@@ -2775,6 +2844,11 @@ static void M_DrawPSPHelp(void)
         }
         y = M_PSPHelpRow(PSP_HELP_RIGHT, y, psp_control_list[i].label,
                          button);
+    }
+
+    if (psp_help_two_pages)
+    {
+        M_PSPHelpPageHint(PSP_JOYB_DPAD_LEFT);      // back to the first page
     }
 }
 #endif
@@ -3322,6 +3396,29 @@ boolean M_Responder (event_t* ev)
 #endif
 
 #ifdef __PSP__
+            // Shareware Read This!: D-pad / stick right or R to the controls
+            // page, left or L back to HELP2.
+            if (psp_help_two_pages && !messageToPrint
+             && (currentMenu == &ReadDef1 || currentMenu == &ReadDef2))
+            {
+                boolean next = (dir & JOY_DIR_RIGHT) != 0
+                            || JOY_BUTTON_PRESSED(PSP_JOYB_R);
+                boolean prev = (dir & JOY_DIR_LEFT) != 0
+                            || JOY_BUTTON_PRESSED(PSP_JOYB_L);
+
+                if (next && currentMenu == &ReadDef1)
+                {
+                    M_SetupNextMenu(&ReadDef2);
+                    S_StartSound(NULL, sfx_pstop);
+                    return true;
+                }
+                if (prev && currentMenu == &ReadDef2)
+                {
+                    M_SetupNextMenu(&ReadDef1);
+                    S_StartSound(NULL, sfx_pstop);
+                    return true;
+                }
+            }
             if (JOY_BUTTON_PRESSED(MENU_JOYB_RENAME) && currentMenu == &SaveDef
              && !messageToPrint && !saveStringEnter)
             {
@@ -4051,11 +4148,21 @@ void M_Drawer (void)
 #ifdef __PSP__
     // Follow the lowered Options > Controls entry.
     if (currentMenu == &OptionsDef
-     && (itemOn == psp_controls - (psp_no_screensize ? 2 : 0)
-      || itemOn == psp_alwaysrun - (psp_no_screensize ? 2 : 0)))
+     && itemOn == psp_controls - (psp_no_screensize ? 2 : 0))
     {
-        y += PSP_CONTROLS_ENTRY_DROP;
+        y += PSP_CONTROLS_ENTRY_DROP
+           - (psp_controls_patch != NULL ? PSP_FREEDOOM_CONTROLS_RAISE : 0);
     }
+    if (currentMenu == &OptionsDef
+     && itemOn == psp_alwaysrun - (psp_no_screensize ? 2 : 0))
+    {
+        y += PSP_CONTROLS_ENTRY_DROP
+           - (psp_alwaysrun_patch != NULL ? PSP_FREEDOOM_RUN_RAISE : 0);
+    }
+#endif
+#ifdef __PSP__
+    // No skull on the Read This! pages (user, 2026-12-17).
+    if (currentMenu != &ReadDef1 && currentMenu != &ReadDef2)
 #endif
     V_DrawPatchDirect(x + SKULLXOFF, y,
 		      W_CacheLumpName(DEH_String(skullName[whichSkull]),
@@ -4181,8 +4288,8 @@ void M_Init (void)
     // Read This! is one page in every game, the PSP controls (M_DrawPSPHelp)
     // instead of the WAD's keyboard picture; Cross goes back to the menu as
     // Circle does. Both menus show it, so the F1 path (ReadDef1 or
-    // ReadDef2) agrees with the menu entry. The skull blinks bottom right,
-    // as on the original pages.
+    // ReadDef2) agrees with the menu entry. No skull on these pages (see
+    // M_Drawer).
     MainMenu[readthis].routine = M_ReadThis2;
     ReadDef1.routine = M_DrawPSPHelp;
     ReadDef2.routine = M_DrawPSPHelp;
@@ -4191,21 +4298,61 @@ void M_Init (void)
     ReadDef1.x = ReadDef2.x = 330;
     ReadDef1.y = ReadDef2.y = 175;
 
+    // The shareware WAD's HELP2 (ordering information) stays as the first
+    // page, before the controls; Cross on it goes on to the controls, as
+    // in vanilla. M_Responder flips the pages with left / right and L / R.
+    if (gamemode == shareware && W_CheckNumForName(DEH_String("HELP2")) >= 0)
+    {
+        psp_help_two_pages = true;
+        MainMenu[readthis].routine = M_ReadThis;
+        ReadDef1.routine = M_DrawReadThis1;
+        ReadMenu1[rdthsempty1].routine = M_ReadThis2;
+        ReadDef1.x = 280;       // vanilla's skull spot on this page
+        ReadDef1.y = 185;
+    }
+
     // The user's "Controls" (Options entry) and "CONTROLS" (page title)
     // pictures, at Doom's pixel size, as menu patches in this IWAD's
-    // palette. NULL: the HUD font at 2x.
-    psp_controls_patch = PSP_ArtPatch("doom-bigupper-controls", 1, 1,
+    // palette. NULL: the HUD font at 2x. Freedoom's menus use its own font:
+    // its "Controls" picture is both the entry and the page title.
+    // Freedoom's "Controls" and "Always Run" are drawn 0.908 wide to match
+    // the size of Freedoom's menu font (the user's font generator differs).
+    {
+        boolean fd = gamevariant == freedoom;
+        int xn = fd ? 908 : 1, xd = fd ? 1000 : 1;
+        int yn = 1, yd = 1;
+
+        psp_controls_patch =
+            PSP_ArtPatchXY(fd ? "freedoom-big-controls"
+                              : "doom-bigupper-controls", xn, xd, yn, yd,
+                           W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE),
+                           PSP_TRANSPARENT_INDEX);
+        psp_alwaysrun_patch =
+            PSP_ArtPatchXY(fd ? "freedoom-big-always-run"
+                              : "doom-bigupper-always-run", xn, xd, yn, yd,
+                           W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE),
+                           PSP_TRANSPARENT_INDEX);
+        psp_controls_title_patch =
+            PSP_ArtPatchXY(fd ? "freedoom-big-controls"
+                              : "doom-bigupper-controls_caps", xn, xd, yn, yd,
+                           W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE),
+                           PSP_TRANSPARENT_INDEX);
+
+        // Read This! is titled CONTROLS in Doom, READ THIS! in Freedoom.
+        psp_help_title_patch = psp_controls_title_patch;
+        if (fd)
+        {
+            patch_t *p = PSP_ArtPatch("freedoom-big-read-this", 1, 1,
                                       W_CacheLumpName(DEH_String("PLAYPAL"),
                                                       PU_CACHE),
                                       PSP_TRANSPARENT_INDEX);
-    psp_alwaysrun_patch = PSP_ArtPatch("doom-bigupper-always-run", 1, 1,
-                                       W_CacheLumpName(DEH_String("PLAYPAL"),
-                                                       PU_CACHE),
-                                       PSP_TRANSPARENT_INDEX);
-    psp_controls_title_patch =
-        PSP_ArtPatch("doom-bigupper-controls_caps", 1, 1,
-                     W_CacheLumpName(DEH_String("PLAYPAL"), PU_CACHE),
-                     PSP_TRANSPARENT_INDEX);
+
+            if (p != NULL)
+            {
+                psp_help_title_patch = p;
+            }
+        }
+    }
 #endif
 
     // Versions of doom.exe before the Ultimate Doom release only had

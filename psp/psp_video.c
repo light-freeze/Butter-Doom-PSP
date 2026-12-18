@@ -268,6 +268,89 @@ void PSPVideo_SetPanel(const unsigned char *flat, int width)
     panel_width = width;
 }
 
+// The side label, the same way: label_next during the frame, label_pix
+// (read by the GPU) once the previous list is done.
+static unsigned char __attribute__((aligned(16)))
+    label_pix[PSPVIDEO_LABEL_W * PSPVIDEO_LABEL_H];
+static unsigned char label_next[PSPVIDEO_LABEL_W * PSPVIDEO_LABEL_H];
+static int label_w, label_h, label_right, label_gap, label_bottom_gap;
+static int label_set, label_shown;
+
+void PSPVideo_SetSideLabel(const unsigned char *pix, int w, int h, int right,
+                           int gap, int bottom_gap, int transparent)
+{
+    int y;
+
+    if (w <= 0 || h <= 0 || w > PSPVIDEO_LABEL_W || h > PSPVIDEO_LABEL_H)
+    {
+        return;
+    }
+    // Classic mode has no 2D transparency (its 2D layer uses the plain
+    // CLUT), so the 2D CLUT is free to take the label's.
+    if (transparent_index < 0)
+    {
+        transparent_index = transparent;
+        clut2d[transparent_index] = 0;
+    }
+    memset(label_next, transparent_index, sizeof(label_next));
+    for (y = 0; y < h; ++y)
+    {
+        memcpy(label_next + y * PSPVIDEO_LABEL_W, pix + y * w, w);
+    }
+    label_w = w;
+    label_h = h;
+    label_right = right;
+    label_gap = gap;
+    label_bottom_gap = bottom_gap;
+    label_set = 1;
+}
+
+// Draw the label (its pixels already in label_pix) with the 2D CLUT.
+static void DrawLabel(void)
+{
+    vertex_t *v = sceGuGetMemory(2 * sizeof(vertex_t));
+    float sw = (float) label_w * dest_w / FRAME_W;
+    float sh = (float) label_h * dest_h / FRAME_H;
+    float x = label_right ? dest_x + dest_w + label_gap
+                          : dest_x - label_gap - sw;
+    float y = dest_y + dest_h - label_bottom_gap - sh;
+
+    if (x < 0.0f)
+    {
+        x = 0.0f;
+    }
+    if (x + sw > SCREEN_W)
+    {
+        x = SCREEN_W - sw;
+    }
+
+    sceGuClutLoad(256 / 8, clut2d_gpu[list_index]);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    sceGuTexMode(GU_PSM_T8, 0, 0, 0);
+    sceGuTexImage(0, PSPVIDEO_LABEL_W, PSPVIDEO_LABEL_H, PSPVIDEO_LABEL_W,
+                  label_pix);
+    sceGuTexFilter(filter, filter);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuTexFlush();
+
+    v[0].u = 0.0f;
+    v[0].v = 0.0f;
+    v[0].x = x;
+    v[0].y = y;
+    v[0].z = 0.0f;
+    v[1].u = (float) label_w;
+    v[1].v = (float) label_h;
+    v[1].x = x + sw;
+    v[1].y = y + sh;
+    v[1].z = 0.0f;
+    sceGuDrawArray(GU_SPRITES,
+                   GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
+                   2, 0, v);
+    sceGuDisable(GU_BLEND);
+}
+
 // The submitted frame is drawn: show it from the next vertical blank
 // (PSP_DISPLAY_SETBUF_NEXTFRAME, set at init; pspsdk's default swaps at
 // once, mid-scan, which tears).
@@ -600,6 +683,12 @@ static void PresentFrame(void (*overlay)(void))
         memcpy(panel_flat, panel_next, sizeof(panel_flat));
         sceKernelDcacheWritebackRange(panel_flat, sizeof(panel_flat));
     }
+    label_shown = label_set;
+    if (label_shown)
+    {
+        memcpy(label_pix, label_next, sizeof(label_pix));
+        sceKernelDcacheWritebackRange(label_pix, sizeof(label_pix));
+    }
 
 
     // This list's own copy of the palette.
@@ -609,9 +698,12 @@ static void PresentFrame(void (*overlay)(void))
     // The GPU reads the frames and CLUTs from main memory, not the CPU cache.
     sceKernelDcacheWritebackRange(frame, FRAME_W * FRAME_H);
     sceKernelDcacheWritebackRange(clut_gpu[list_index], sizeof(clut));
-    if (native)
+    if (native || label_shown)
     {
         sceKernelDcacheWritebackRange(clut2d_gpu[list_index], sizeof(clut2d));
+    }
+    if (native)
+    {
         sceKernelDcacheWritebackRange(side_flat, sizeof(side_flat));
         if (show3d && !layer3d_in_vram)
         {
@@ -746,6 +838,11 @@ static void PresentFrame(void (*overlay)(void))
         DrawMelt();
     }
 
+    if (label_shown)
+    {
+        DrawLabel();
+    }
+
     sceGuFinish();
 
 
@@ -762,6 +859,7 @@ static void PresentFrame(void (*overlay)(void))
     }
     layer3d_fresh = 0;
     panel_width = 0;            // set again by the next frame that wants it
+    label_set = 0;
 
     if (overlay != NULL)
     {

@@ -63,9 +63,8 @@ PSP_EBOOT_PIC1 = NULL
 # Missing ones fall back to text.
 ART_NAMES = doom-bigupper-controls doom-bigupper-controls_caps \
             doom-bigupper-always-run \
-            doom-square-choose-game \
-            doom-bigupper-doom doom-bigupper-doom-ii \
-            doom-bigupper-tnt doom-bigupper-plutonia
+            freedoom-big-controls freedoom-big-always-run \
+            freedoom-big-read-this
 # The picker's backdrops (doom_bg, doom_2_bg, tnt_bg, plutonia_bg) were
 # dropped for release, not being original art: each game's backdrop is the
 # title screen from the player's own WAD. psp_launcher.c still uses them if

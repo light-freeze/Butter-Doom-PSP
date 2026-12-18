@@ -45,6 +45,12 @@ Version 1.1.0.
    | Final Doom: TNT: Evilution | `tnt.wad` |
    | Final Doom: The Plutonia Experiment | `plutonia.wad` |
 
+   The release already includes one game, so the port can be played straight away:
+
+   - **Doom shareware** (`doom1.wad`, episode 1): id Software's freely distributable shareware version 1.9,
+     unmodified; © id Software. The Doom tile runs it when `doom.wad` isn't there. Its saves and music share the
+     `doom` folders. Add-on WADs can't be loaded over the shareware version.
+
 3. Add the music files (optional, but the games are silent without them). **No music is included**: you need your
    own recordings of the soundtracks as MP3 files, named and placed as listed below.
 4. Start **Butter Doom** from the XMB's Game menu.
@@ -123,11 +129,12 @@ picker (on ARK-4; on other custom firmware it may return to the XMB instead).
 
 ### Custom WADs
 
-Copy `.wad` files into `ms0:/PSP/GAME/DOOM/` and press Triangle on the picker to list them.
+Copy `.wad` files into `ms0:/PSP/GAME/DOOM/` and press Triangle on the picker to list them (Circle or Triangle goes back).
+Games that have a tile on the picker aren't listed.
 
 - A **PWAD** (a mod or map set) is loaded on top of the right game automatically: Doom II (or TNT/Plutonia if Doom II
   is missing) for `MAPxx` maps, Doom for `ExMy` maps. If that game's WAD is missing, the entry is dimmed.
-- An **IWAD** (a complete game) is started on its own.
+- An **IWAD** (a complete game, such as [Freedoom](https://freedoom.github.io/)) is started on its own.
 - Each custom WAD gets its own save folder (`saves/<wad name>/`) and music folder (`music/<wad name>/`).
 
 Only plain WAD files are supported, with what Chocolate Doom itself supports: vanilla-compatible (limit-removing
@@ -141,7 +148,8 @@ The tiles show each game's title screen. To use your own picture, put a PNG at `
 ## Controls
 
 These are the defaults. Everything except the menu buttons can be changed under **Options > Controls**, and the
-in-game **Read This!** page shows your current layout.
+in-game **Read This!** page shows your current layout. In the shareware game it is the second page, after the
+original ordering information (D-pad left/right or L/R switches pages).
 
 ### Playing
 
@@ -216,6 +224,7 @@ Most settings are in the menus. A few more are in `default.cfg` in the game fold
 | `psp_uncapped_fps` | 1 | 1: up to 60 fps with smooth movement. 0: Doom's original 35 fps. |
 | `aspect_ratio_correct` | 1 | 0: stretch the 4:3 picture to the full screen width. |
 | `smooth_pixel_scaling` | 1 | 0: sharp (unfiltered) scaling of the menus and status bar. |
+| `vanilla_savegame_limit` | 0 | 1: stop with an error, as the original did, when a save is larger than its limit. Off because Freedoom's larger maps can exceed it. |
 
 Sound effect and music volumes are stored per game in `settings/<game>.cfg`; everything else is shared.
 
@@ -226,7 +235,7 @@ Everything lives in `ms0:/PSP/GAME/DOOM/`:
 | Path | Contents |
 |---|---|
 | `EBOOT.PBP` | The game |
-| `*.wad` | Your game data |
+| `*.wad` | Game data (`doom1.wad` comes with the release) |
 | `music/<game>/` | Music packs |
 | `saves/<game>/` | Saved games |
 | `settings/<game>.cfg` | Per-game volumes |
@@ -266,5 +275,10 @@ available at: https://github.com/light-freeze/Butter-Doom-PSP
 - [SDL2](https://www.libsdl.org/), SDL2_mixer, libpng, zlib, libogg/libvorbis, libmodplug and the
   [pspdev](https://github.com/pspdev) PSP SDK.
 
+The release also contains game data that isn't covered by the GPL:
+
+- `doom1.wad`: the Doom shareware version 1.9, © id Software, distributed unmodified.
+
 DOOM is a registered trademark of id Software LLC, a ZeniMax Media company. Butter Doom is not affiliated with or
-endorsed by id Software, ZeniMax or Bethesda. You need your own copy of the games to play.
+endorsed by id Software, ZeniMax or Bethesda. The full games (The Ultimate Doom, Doom II, Final Doom) need your own
+copies.

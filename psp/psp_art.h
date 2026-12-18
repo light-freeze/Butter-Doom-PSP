@@ -31,11 +31,19 @@ typedef struct
 int PSP_ArtLoad(const char *name, int num, int den, psp_art_image_t *img);
 void PSP_ArtFree(psp_art_image_t *img);
 
+// As PSP_ArtLoad, with separate horizontal and vertical scales.
+int PSP_ArtLoadXY(const char *name, int xnum, int xden, int ynum, int yden,
+                  psp_art_image_t *img);
+
 // The named picture scaled by num/den as a Doom patch (patch_t, malloc'd,
 // never freed): each pixel at least half opaque becomes the nearest colour
 // of playpal (768 bytes), never index avoid_index; the rest is transparent.
 // NULL if the picture isn't built in.
 void *PSP_ArtPatch(const char *name, int num, int den,
                    const unsigned char *playpal, int avoid_index);
+
+// As PSP_ArtPatch, with separate horizontal and vertical scales.
+void *PSP_ArtPatchXY(const char *name, int xnum, int xden, int ynum, int yden,
+                     const unsigned char *playpal, int avoid_index);
 
 #endif

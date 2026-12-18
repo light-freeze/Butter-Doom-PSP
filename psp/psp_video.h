@@ -47,6 +47,17 @@ void PSPVideo_SetSideFlat(const unsigned char *flat);
 // page's background, made a little wider than 320.
 void PSPVideo_SetPanel(const unsigned char *flat, int width);
 
+// For the next Present only: a small picture (w x h, at most
+// PSPVIDEO_LABEL_W x PSPVIDEO_LABEL_H, main palette, the transparent index
+// see-through) outside the 4:3 picture, scaled like it: right of it if
+// right is set, else left of it, gap screen pixels from its edge, its bottom
+// bottom_gap pixels above the picture's (kept on screen). Pixels of index
+// transparent are see-through. Read This!'s page hints.
+#define PSPVIDEO_LABEL_W 64
+#define PSPVIDEO_LABEL_H 32
+void PSPVideo_SetSideLabel(const unsigned char *pix, int w, int h, int right,
+                           int gap, int bottom_gap, int transparent);
+
 // Native widescreen melt wipe over the whole screen: MeltStart captures the
 // frame on screen (the outgoing one); each MeltStep(tics) advances the melt
 // like f_wipe.c's and returns 1 when it is done. Present() draws it on top.
