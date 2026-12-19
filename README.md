@@ -4,7 +4,7 @@ A port of [Chocolate Doom](https://www.chocolate-doom.org/) 3.1.1 to the Sony PS
 It plays Doom, Doom II, Final Doom (TNT: Evilution and The Plutonia Experiment) and custom WADs, in native 480x272 widescreen 
 at up to 60 fps.
 
-Version 1.3.0.
+Version 1.3.1.
 
 ## Features
 
