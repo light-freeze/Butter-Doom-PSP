@@ -704,7 +704,9 @@ static int Envelope(voice_t *v, int time)
 
         if (v->stage > 5)
         {
-            return 0;
+            // The end; but a patch that ends its envelope loud (the Pro
+            // Patches drums) wants the sample played out.
+            return v->env > 64 << 13;
         }
         if (v->stage > 2 && (s->mode & MODE_SUSTAIN)
          && v->released != 1 && !v->drum)
@@ -824,7 +826,7 @@ static void MixVoice(voice_t *v, int n, int time)
         pos += inc * n;
         while (pos >= length)
         {
-            if (s->loop_len == 0)
+            if (s->loop_len == 0 || v->stage > 5)
             {
                 alive = 0;
                 break;
@@ -840,7 +842,7 @@ static void MixVoice(voice_t *v, int n, int time)
 
         while (pos >= length)
         {
-            if (s->loop_len == 0)
+            if (s->loop_len == 0 || v->stage > 5)
             {
                 v->on = 0;
                 return;

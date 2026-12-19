@@ -117,9 +117,7 @@ music pack; any song without one is played from the WAD, in one of two ways:
 **Options > Sound Volume > Music** chooses what comes first: MP3, Gravis or AdLib. The current song starts again when
 you change it.
 
-The `ultrasound` folder holds GF1 patch files (`.pat`). Other sets work too: with a `map.txt` in the folder, in the
-format of the WAD's `DMXGUS` lump, the game uses that; without one it expects the original Gravis file names
-(`acpiano.pat` and so on).
+You can also [use your own Ultrasound patches](#using-your-own-ultrasound-patches).
 
 The files and folders are listed under [Music files](#music-files) in the installation steps.
 
@@ -137,6 +135,44 @@ The **SC-55 Music Maker**, a separate download on the releases page, turns the s
 on an emulated Roland SC-55: drop the WAD on it and copy the folder it makes into `music/`. It comes as a Windows
 program, or as a Python script that builds the same program from source on your own computer (Windows or Linux). It
 needs the ROM files of your own SC-55, which can't be included. See its `README.txt`.
+
+### Using your own Ultrasound patches
+
+The instruments for the Gravis music are in `PSP/GAME/DOOM/ultrasound/`. Any set of Gravis patch files (`.pat`, in the
+GF1 format) can take their place. SoundFonts (`.sf2`) don't work.
+
+1. Rename the `ultrasound` folder, for example to `ultrasound-original`, so you can go back to it.
+2. Make a new `ultrasound` folder and copy the set's `.pat` files into it, all directly in that folder. If the set only
+   replaces part of the original Gravis patches, copy the original ones first and then the set's over them.
+3. If the files have the original Gravis names (`acpiano.pat`, `britepno.pat`, `kick1.pat` and so on), that's all: the
+   game uses the instrument list in the WAD. It was made to fit a 1 MB card, so some instruments share a patch. To
+   give each its own, or if the files have other names, add a `map.txt` as below.
+4. Start the game, and set **Options > Sound Volume > Music** to Gravis.
+
+`map.txt` is a plain text file with one line for each instrument: its number five times, then the name of its file
+without `.pat` (up to 15 characters, no spaces).
+
+```
+0,0,0,0,0,acpiano
+1,1,1,1,1,britepno
+163,163,163,163,163,kick1
+```
+
+- **Instruments** are 0 to 127, in the General MIDI order counted from 0 (0 is the grand piano).
+- **Drums** are 128 plus their General MIDI key: the bass drum, key 35, is 163.
+- Many sets come with an `ULTRASND.INI` or a TiMidity `.cfg` file that lists the same numbers and names. In
+  `ULTRASND.INI`, `0=acpiano` under `[Melodic Bank 0]` becomes the first line above, and `35=kick1` under
+  `[Drum Patches]` the last one.
+- The five numbers are the instrument itself and what plays it on a card with 256, 512, 768 and 1024 KB. The game uses
+  the last one, so `2,2,2,2,0,synpiano` plays instrument 2 with instrument 0's patch.
+
+If something doesn't sound right:
+
+- **An instrument is silent:** its file is missing, or its name in `map.txt` is wrong.
+- **A song plays as AdLib:** its patches don't fit in memory. Only those the song uses are loaded, and about 1.5 MB is
+  the most that fits, so sets made for 1 MB cards are a safe choice.
+- **Drums are cut short:** version 1.3.0 did this with some sets, such as Pro Patches Lite. Later versions play them in
+  full.
 
 ## The game picker
 
