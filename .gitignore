@@ -7,6 +7,12 @@
 *.PBP
 .idea/**/workspace.xml
 dist/
+tools/sc55-music/build/
+tools/sc55-music/sc55-music
+tools/sc55-music/sc55-music.exe
+tools/sc55-music/roms/
+tools/sc55-music/music/
+__pycache__/
 *.tmp
 art.psar
 # Game data is never committed

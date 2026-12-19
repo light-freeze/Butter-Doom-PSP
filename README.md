@@ -131,6 +131,13 @@ The files and folders are listed under [Music files](#music-files) in the instal
 The game picker plays a track of each game while it is highlighted, as MP3, Gravis or AdLib music like in
 the game, following the same setting.
 
+### Making SC-55 music packs
+
+The **SC-55 Music Maker**, a separate download on the releases page, turns the songs of any WAD into MP3 files played
+on an emulated Roland SC-55: drop the WAD on it and copy the folder it makes into `music/`. It comes as a Windows
+program, or as a Python script that builds the same program from source on your own computer (Windows or Linux). It
+needs the ROM files of your own SC-55, which can't be included. See its `README.txt`.
+
 ## The game picker
 
 | Button | Action |
@@ -290,6 +297,8 @@ its path with `SHAREWARE_WAD=<path>`, and the Ultrasound patches in `../assets/u
 Neither is kept in the repository.
 
 `build.ps1` runs the same build in WSL from Windows. The version number is `BUTTER_VERSION` in the `Makefile`.
+
+The SC-55 Music Maker is in `tools/sc55-music`; `python sc55_music.py --build-only` builds it there.
 
 ## License and credits
 
