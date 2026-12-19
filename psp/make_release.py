@@ -17,7 +17,7 @@ import zipfile
 SHAREWARE_SIZE = 4196020
 SHAREWARE_SHA1 = "5b2e249b9c5133ec987b3ea77596381dc0d6bc1d"
 
-GAME = "PSP/GAME/DOOM/"
+GAME = "PSP/GAME/BUTTERDOOM/"
 FOLDERS = ["PSP/", "PSP/GAME/", GAME, GAME + "music/",
            GAME + "ultrasound/"] + [
     GAME + "music/" + game + "/"

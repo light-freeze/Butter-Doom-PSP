@@ -254,7 +254,7 @@ void PSP_Init(int argc, char **argv)
 
     atexit(ExitToXMB);
 
-    // argv[0] is e.g. "ms0:/PSP/GAME/DOOM/EBOOT.PBP". Work from its folder:
+    // argv[0] is e.g. "ms0:/PSP/GAME/BUTTERDOOM/EBOOT.PBP". Work from its folder:
     // IWADs, config, saves and the log all live next to the EBOOT.
     if (argc > 0 && argv[0] != NULL)
     {

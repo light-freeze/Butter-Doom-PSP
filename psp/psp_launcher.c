@@ -1233,7 +1233,7 @@ static void DrawScreen(int selected, int any)
         DrawTextCentred(SCREEN_W / 2, MESSAGE_CY - 14,
                         "NO GAME FOUND. COPY DOOM.WAD, DOOM2.WAD,", 1, 256);
         DrawTextCentred(SCREEN_W / 2, MESSAGE_CY,
-                        "TNT.WAD OR PLUTONIA.WAD TO PSP/GAME/DOOM/", 1, 256);
+                        "TNT.WAD OR PLUTONIA.WAD TO PSP/GAME/BUTTERDOOM/", 1, 256);
     }
 
     // Only the custom WAD list's button, in the top-right corner (as far
@@ -2116,7 +2116,7 @@ static void DrawCustomList(const custom_t *list, int n, int sel, int top,
     {
         DrawTextCentred(SCREEN_W / 2, 110, "NO CUSTOM WADS FOUND.", 1, 256);
         DrawTextCentred(SCREEN_W / 2, 124,
-                        "COPY WADS TO PSP/GAME/DOOM/", 1, 256);
+                        "COPY WADS TO PSP/GAME/BUTTERDOOM/", 1, 256);
     }
 
     for (i = top; i < n && i < top + LIST_ROWS; ++i)

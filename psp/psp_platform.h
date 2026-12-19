@@ -19,7 +19,7 @@
 // into that folder.
 void PSP_Init(int argc, char **argv);
 
-// The EBOOT's own path ("ms0:/PSP/GAME/DOOM/EBOOT.PBP"), or "EBOOT.PBP"
+// The EBOOT's own path ("ms0:/PSP/GAME/BUTTERDOOM/EBOOT.PBP"), or "EBOOT.PBP"
 // (in the current folder) if argv[0] didn't give one.
 const char *PSP_EbootPath(void);
 

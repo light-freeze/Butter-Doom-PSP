@@ -49,7 +49,7 @@ PSP_EBOOT_TITLE = Butter Doom
 
 # Release version: shown on the game picker, written as the log's first line,
 # and the XMB's app version (PARAM.SFO APP_VER, "major.minor" as 01.00).
-BUTTER_VERSION = 1.3.1
+BUTTER_VERSION = 1.3.2
 CFLAGS   += -DBUTTER_VERSION=\"$(BUTTER_VERSION)\"
 SFOFLAGS  = -s APP_VER=$(shell printf '%02d.%02d' $(word 1,$(subst ., ,$(BUTTER_VERSION))) $(word 2,$(subst ., ,$(BUTTER_VERSION))))
 # XMB icon (144x80), the user's art in ../assets (outside the repo); left
@@ -100,8 +100,8 @@ $(OBJS): $(wildcard psp/*.h src/*.h src/doom/*.h textscreen/*.h opl/*.h pcsound/
 
 .PHONY: dist
 dist: EBOOT.PBP
-	mkdir -p dist/PSP/GAME/DOOM
-	cp EBOOT.PBP dist/PSP/GAME/DOOM/
+	mkdir -p dist/PSP/GAME/BUTTERDOOM
+	cp EBOOT.PBP dist/PSP/GAME/BUTTERDOOM/
 	cp README.md COPYING.md AUTHORS DOOM1-LICENSE.txt dist/
 
 # The release zip: dist/ plus the shareware WAD, which has to be the

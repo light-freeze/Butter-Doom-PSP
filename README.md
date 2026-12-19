@@ -4,7 +4,7 @@ A port of [Chocolate Doom](https://www.chocolate-doom.org/) 3.1.1 to the Sony PS
 It plays Doom, Doom II, Final Doom (TNT: Evilution and The Plutonia Experiment) and custom WADs, in native 480x272 widescreen 
 at up to 60 fps.
 
-Version 1.3.1.
+Version 1.3.2.
 
 ## Features
 
@@ -37,8 +37,8 @@ Version 1.3.1.
 ## Installation
 
 1. Copy the `PSP` folder from this release to the root of your memory stick, so the game ends up in
-   `ms0:/PSP/GAME/DOOM/EBOOT.PBP`.
-2. Copy your WAD files into the same folder (`ms0:/PSP/GAME/DOOM/`), with these names (lower or upper case):
+   `ms0:/PSP/GAME/BUTTERDOOM/EBOOT.PBP`.
+2. Copy your WAD files into the same folder (`ms0:/PSP/GAME/BUTTERDOOM/`), with these names (lower or upper case):
 
    | Game | File |
    |---|---|
@@ -57,11 +57,14 @@ Version 1.3.1.
    own recordings of the soundtracks as MP3 files, named and placed as listed below.
 4. Start **Butter Doom** from the XMB's Game menu.
 
+**Updating from 1.3.1 or earlier:** the game's folder used to be `PSP/GAME/DOOM`. Rename it to `BUTTERDOOM` before copying
+the new version, and your WADs, music, saves and settings carry over.
+
 Games whose WAD is missing are shown as grey "NOT FOUND" tiles.
 
 ### Music files
 
-Each game has its own folder under `ms0:/PSP/GAME/DOOM/music/`, and each file is named after the song's music lump
+Each game has its own folder under `ms0:/PSP/GAME/BUTTERDOOM/music/`, and each file is named after the song's music lump
 in the WAD, in lower case, with `.mp3` added. Packs in the standard layout (such as the popular Roland SC-55
 recordings) already use these names and can be copied in as they are.
 
@@ -110,7 +113,7 @@ The music in Doom's WAD files is a score, not a recording. Butter Doom plays a r
 music pack; any song without one is played from the WAD, in one of two ways:
 
 - **Gravis Ultrasound**: with recorded instruments, as on the Gravis Ultrasound card. The release includes a
-  set of instrument files (patches) in `ms0:/PSP/GAME/DOOM/ultrasound/`. It uses up to 1.5 MB of memory.
+  set of instrument files (patches) in `ms0:/PSP/GAME/BUTTERDOOM/ultrasound/`. It uses up to 1.5 MB of memory.
 - **AdLib**: synthesized, as on the AdLib and Sound Blaster cards of many PCs of the time. It takes over when there are
   no Ultrasound patches or not enough memory for a song's, and for custom WADs' songs in MIDI format.
 
@@ -138,7 +141,7 @@ needs the ROM files of your own SC-55, which can't be included. See its `README.
 
 ### Using your own Ultrasound patches
 
-The instruments for the Gravis music are in `PSP/GAME/DOOM/ultrasound/`. Any set of Gravis patch files (`.pat`, in the
+The instruments for the Gravis music are in `PSP/GAME/BUTTERDOOM/ultrasound/`. Any set of Gravis patch files (`.pat`, in the
 GF1 format) can take their place. SoundFonts (`.sf2`) don't work.
 
 1. Rename the `ultrasound` folder, for example to `ultrasound-original`, so you can go back to it.
@@ -188,7 +191,7 @@ picker (on ARK-4; on other custom firmware it may return to the XMB instead).
 
 ### Custom WADs
 
-Copy `.wad` files into `ms0:/PSP/GAME/DOOM/` and press Triangle on the picker to list them (Circle or Triangle goes back).
+Copy `.wad` files into `ms0:/PSP/GAME/BUTTERDOOM/` and press Triangle on the picker to list them (Circle or Triangle goes back).
 Games that have a tile on the picker aren't listed.
 
 - A **PWAD** (a mod or map set) is loaded on top of the right game automatically: Doom II (or TNT/Plutonia if Doom II
@@ -295,7 +298,7 @@ music**, choose the level or song with left and right first. As in the original,
 
 ## Files
 
-Everything lives in `ms0:/PSP/GAME/DOOM/`:
+Everything lives in `ms0:/PSP/GAME/BUTTERDOOM/`:
 
 | Path | Contents |
 |---|---|

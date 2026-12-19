@@ -50,7 +50,7 @@ Making the music
    have the source download. On Linux: python3 sc55_music.py <wad>
 2. Wait. A whole game takes a few minutes, depending on the computer.
 3. The songs are in music/<WAD name>/ beside the program. Copy that folder into
-   PSP/GAME/DOOM/music/ on the memory stick.
+   PSP/GAME/BUTTERDOOM/music/ on the memory stick.
 
 If the WAD you drop is in the game's folder on the memory stick, the songs go
 straight to the right place there.
