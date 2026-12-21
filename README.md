@@ -4,7 +4,7 @@ A port of [Chocolate Doom](https://www.chocolate-doom.org/) 3.1.1 to the Sony PS
 It plays Doom, Doom II, Final Doom (TNT: Evilution and The Plutonia Experiment) and custom WADs, in native 480x272 widescreen 
 at up to 60 fps.
 
-Version 1.3.2.
+Version 1.4.0.
 
 ## Features
 
@@ -14,6 +14,7 @@ Version 1.3.2.
 - Up to 60 fps with smooth movement (the game logic still runs at Doom's original 35 tics per second).
 - Analog stick movement and turning, with a precision zone for fine aiming and a faster turn at the edge of the stick.
 - Every button and analog stick direction can be remapped in-game (Options > Controls). Supports binding to all PSP system buttons except for Home.
+- A choice of HUD: Doom's status bar, a minimal HUD in the corners of the screen (with or without the face), or none.
 - Taking screenshots, not initially bound to any button.
 - Music from MP3 files, decoded by the PSP's own audio hardware. Songs without an MP3 file play from the WAD, as on a
   Gravis Ultrasound or an AdLib sound card.

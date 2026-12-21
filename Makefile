@@ -49,7 +49,7 @@ PSP_EBOOT_TITLE = Butter Doom
 
 # Release version: shown on the game picker, written as the log's first line,
 # and the XMB's app version (PARAM.SFO APP_VER, "major.minor" as 01.00).
-BUTTER_VERSION = 1.3.2
+BUTTER_VERSION = 1.4.0
 CFLAGS   += -DBUTTER_VERSION=\"$(BUTTER_VERSION)\"
 SFOFLAGS  = -s APP_VER=$(shell printf '%02d.%02d' $(word 1,$(subst ., ,$(BUTTER_VERSION))) $(word 2,$(subst ., ,$(BUTTER_VERSION))))
 # XMB icon (144x80), the user's art in ../assets (outside the repo); left
