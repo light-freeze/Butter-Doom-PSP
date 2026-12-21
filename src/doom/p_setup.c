@@ -408,6 +408,36 @@ void P_LoadThings (int lump)
 }
 
 
+#ifdef __PSP__
+int psp_level_keys;
+
+// For the minimal HUD (st_stuff.c), right after the things are spawned: also
+// when loading a saved game, whose own things only come later.
+static void P_PSPFindKeys(void)
+{
+    thinker_t *th;
+
+    psp_level_keys = 0;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+        if (th->function.acp1 != (actionf_p1) P_MobjThinker)
+        {
+            continue;
+        }
+        switch (((mobj_t *) th)->type)
+        {
+            case MT_MISC4: psp_level_keys |= 1 << it_bluecard; break;
+            case MT_MISC5: psp_level_keys |= 1 << it_redcard; break;
+            case MT_MISC6: psp_level_keys |= 1 << it_yellowcard; break;
+            case MT_MISC7: psp_level_keys |= 1 << it_yellowskull; break;
+            case MT_MISC8: psp_level_keys |= 1 << it_redskull; break;
+            case MT_MISC9: psp_level_keys |= 1 << it_blueskull; break;
+            default: break;
+        }
+    }
+}
+#endif
+
 //
 // P_LoadLineDefs
 // Also counts secret lines for intermissions.
@@ -787,6 +817,9 @@ P_SetupLevel
     bodyqueslot = 0;
     deathmatch_p = deathmatchstarts;
     P_LoadThings (lumpnum+ML_THINGS);
+#ifdef __PSP__
+    P_PSPFindKeys();
+#endif
     
     // if deathmatch, randomly spawn the active players
     if (deathmatch)

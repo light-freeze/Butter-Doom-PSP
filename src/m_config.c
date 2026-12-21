@@ -901,6 +901,13 @@ static default_t extra_defaults_list[] =
     //
 
     CONFIG_VARIABLE_INT(psp_always_run),
+
+    //!
+    // Options > HUD: 0 = the status bar, 1 = health, armor and ammo in the
+    // corners of the screen, 2 = the same with the face, 3 = nothing.
+    //
+
+    CONFIG_VARIABLE_INT(psp_hud),
 #endif
 
     //!

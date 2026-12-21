@@ -35,6 +35,9 @@
 #include "r_local.h"
 #include "r_sky.h"
 #ifdef __PSP__
+#include "st_stuff.h"
+#endif
+#ifdef __PSP__
 #include "r_interp.h"
 #endif
 
@@ -690,14 +693,17 @@ R_SetViewSize
 // PSP_NativeViewSize
 // Native widescreen: size the 3D view for the full 480x272 screen.
 //
-// Always the status-bar layout (the menu's Screen Size option is removed in
-// this mode, see m_menu.c): the 3D view fills all 480x272, with its horizon
+// The status-bar layout (Options > HUD, in place of Screen Size, see m_menu.c;
+// for the others see below): the 3D view fills all 480x272, with its horizon
 // and the weapon placed as in the classic full-width view above the status
 // bar. The 2D layer draws the status bar over the bottom centre, so the
 // world shows beside it. The classic picture maps to the screen like the
 // 2D layer: 320 columns -> psp_classic_w pixels, 200 rows -> psp_classic_h.
 // The full 480 columns widen the horizontal field of view; the scale (and
 // so the vertical field of view) stays that of the classic picture.
+// Without the status bar (psp_hud) it is vanilla's full screen view instead:
+// the horizon in the middle of the screen, and with it the weapon, whose art
+// ends at the 200th row, as much lower.
 //
 static void PSP_NativeViewSize(void)
 {
@@ -705,7 +711,7 @@ static void PSP_NativeViewSize(void)
     fixed_t sy = FixedDiv(psp_classic_h << FRACBITS, SCREENHEIGHT << FRACBITS);
     // The classic full-width view above the 32-row status bar.
     int cw = SCREENWIDTH;
-    int ch = SCREENHEIGHT - 32;
+    int ch = psp_hud == PSP_HUD_CLASSIC ? SCREENHEIGHT - 32 : SCREENHEIGHT;
 
     view2d_w = cw;
     view2d_h = ch;
@@ -720,8 +726,8 @@ static void PSP_NativeViewSize(void)
     detailshift = setdetail;
     viewwidth = scaledviewwidth>>detailshift;
 
-    // Horizon where the classic view has it (row 84 of 168), not in the
-    // middle of the taller buffer.
+    // Horizon where the classic view has it (row 84 of 168, or 100 of 200),
+    // not always in the middle of the taller buffer.
     centery = (FixedMul((ch/2) << FRACBITS, sy) + FRACUNIT/2) >> FRACBITS;
     centerx = viewwidth/2;
     centerxfrac = centerx<<FRACBITS;

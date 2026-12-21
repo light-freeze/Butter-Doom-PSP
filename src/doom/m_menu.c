@@ -81,8 +81,8 @@
 #define PSP_FREEDOOM_CONTROLS_RAISE (gamevariant == freedoom ? 1 : 0)
 #define PSP_FREEDOOM_ONOFF_NUDGE (gamevariant == freedoom ? 16 : 0)
 
-// Native widescreen ignores the screen size, so the Options menu drops
-// "Screen Size" and its slider row (M_Init, M_DrawOptions).
+// Native widescreen ignores the screen size, so the Options menu has "HUD"
+// in place of "Screen Size" and no slider row (M_Init, M_DrawOptions).
 static boolean psp_no_screensize;
 
 // The Options entry and the Controls page title (M_Init), or NULL.
@@ -97,6 +97,8 @@ static patch_t *psp_sound_patch;        // in place of M_SVOL, entry and title
 static patch_t *psp_cheats_patch;       // entry and title
 static patch_t *psp_music_patch;        // Sound > Music, and its choices
 static patch_t *psp_music_type_patch[PSP_NUM_MUSIC_TYPES];
+static patch_t *psp_hud_patch;          // Options > HUD, and its choices
+static patch_t *psp_hud_choice_patch[PSP_NUM_HUDS];
 static patch_t *psp_help_title_patch;   // Read This! page title
 
 // Shareware: Read This! is HELP2 then the controls page (M_Init).
@@ -287,6 +289,7 @@ static void M_SizeDisplay(int choice);
 static void M_Sound(int choice);
 #ifdef __PSP__
 static void M_PSPControls(int choice);
+static void M_PSPHud(int choice);
 static void M_PSPAlwaysRun(int choice);
 static void M_PSPCheats(int choice);
 static void M_PSPMusicType(int choice);
@@ -1427,7 +1430,7 @@ void M_DrawOptions(void)
     {
         const char *text = "ALWAYS RUN:";
         int y = OptionsDef.y + LINEHEIGHT * (psp_alwaysrun
-                                             - (psp_no_screensize ? 2 : 0));
+                                             - (psp_no_screensize ? 1 : 0));
         int x = OptionsDef.x;
 
         if (psp_alwaysrun_patch != NULL)
@@ -1452,7 +1455,7 @@ void M_DrawOptions(void)
     // font at 2x.
     {
         int y = OptionsDef.y + LINEHEIGHT * (psp_controls
-                                             - (psp_no_screensize ? 2 : 0));
+                                             - (psp_no_screensize ? 1 : 0));
 
         if (psp_controls_patch != NULL)
         {
@@ -1470,7 +1473,7 @@ void M_DrawOptions(void)
 
     {
         int y = OptionsDef.y + LINEHEIGHT * (psp_cheats
-                                             - (psp_no_screensize ? 2 : 0))
+                                             - (psp_no_screensize ? 1 : 0))
               + PSP_CONTROLS_ENTRY_DROP;
 
         if (psp_cheats_patch != NULL)
@@ -1489,7 +1492,7 @@ void M_DrawOptions(void)
     {
         V_DrawPatchDirect(OptionsDef.x,
                           OptionsDef.y + LINEHEIGHT * (soundvol
-                              - (psp_no_screensize ? 2 : 0)),
+                              - (psp_no_screensize ? 1 : 0)),
                           psp_sound_patch);
     }
 #endif
@@ -1497,6 +1500,36 @@ void M_DrawOptions(void)
 #ifdef __PSP__
     if (psp_no_screensize)
     {
+        static const char *const names[PSP_NUM_HUDS] =
+        {
+            "CLASSIC", "MINIMAL 1", "MINIMAL 2", "OFF",
+        };
+        const char *text = "HUD:";
+        int x = OptionsDef.x;
+        int y = OptionsDef.y + LINEHEIGHT * scrnsize
+              + PSP_CONTROLS_ENTRY_DROP;
+
+        if (psp_hud_patch != NULL)
+        {
+            // (Doom's picture has 2 empty columns at its end.)
+            y -= PSP_FREEDOOM_CONTROLS_RAISE;
+            V_DrawPatchDirect(x, y, psp_hud_patch);
+            x += SHORT(psp_hud_patch->width)
+               + (gamevariant == freedoom ? 6 : 4);
+        }
+        else
+        {
+            M_PSPWriteTextScaled(x, y + 1, text, 2);
+            x += M_StringWidth(text) * 2 + 8;
+        }
+        if (psp_hud_choice_patch[psp_hud] != NULL)
+        {
+            V_DrawPatchDirect(x, y, psp_hud_choice_patch[psp_hud]);
+        }
+        else
+        {
+            M_PSPWriteTextScaled(x, y + 1, names[psp_hud], 2);
+        }
 	return;
     }
 #else
@@ -1848,6 +1881,172 @@ static void M_PSPDrawGlyph(int kind, int x, int y)
 
 #ifdef __PSP__
 //
+// The Controls and Cheats pages' text: the HUD font a third larger (user,
+// 2026-12-21: hard to read at its own size; half as large again doesn't fit).
+// Each pixel is the average of the font's pixels it covers, so the strokes
+// stay even.
+//
+
+#define PSP_MENUFONT_NUM    4
+#define PSP_MENUFONT_DEN    3
+#define PSP_MENUFONT_W      20
+#define PSP_MENUFONT_H      16
+
+// PSP_TRANSPARENT_INDEX where there is nothing.
+static byte psp_menufont[HU_FONTSIZE][PSP_MENUFONT_H][PSP_MENUFONT_W];
+
+// The length two pixels share: one of the enlarged glyph (at) and one of the
+// font (from), in units of which a font pixel has NUM and the other DEN.
+static int M_PSPMenuFontOverlap(int at, int from)
+{
+    int a0 = at * PSP_MENUFONT_DEN, a1 = a0 + PSP_MENUFONT_DEN;
+    int b0 = from * PSP_MENUFONT_NUM, b1 = b0 + PSP_MENUFONT_NUM;
+    int lo = a0 > b0 ? a0 : b0, hi = a1 < b1 ? a1 : b1;
+
+    return hi > lo ? hi - lo : 0;
+}
+
+static void M_PSPBuildMenuFont(void)
+{
+    // Red, green, blue and the area covered, per pixel.
+    static int sum[PSP_MENUFONT_H][PSP_MENUFONT_W][4];
+    const byte *pal = W_CacheLumpName(DEH_String("PLAYPAL"), PU_STATIC);
+    int full = PSP_MENUFONT_DEN * PSP_MENUFONT_DEN;
+    int c, col, i, x, y;
+
+    for (c = 0; c < HU_FONTSIZE; ++c)
+    {
+        const patch_t *patch = hu_font[c];
+
+        memset(sum, 0, sizeof(sum));
+        for (col = 0; col < SHORT(patch->width); ++col)
+        {
+            const column_t *column = (const column_t *)
+                ((const byte *) patch + LONG(patch->columnofs[col]));
+            int fx = col - SHORT(patch->leftoffset);
+
+            for (; column->topdelta != 0xff;
+                 column = (const column_t *)
+                     ((const byte *) column + column->length + 4))
+            {
+                for (i = 0; i < column->length; ++i)
+                {
+                    const byte *rgb = pal + ((const byte *) column)[3 + i] * 3;
+                    int fy = column->topdelta + i - SHORT(patch->topoffset);
+
+                    // A font pixel reaches into at most three of ours.
+                    for (y = fy; y <= fy * 4 / 3 + 2; ++y)
+                    {
+                        for (x = fx; x <= fx * 4 / 3 + 2; ++x)
+                        {
+                            int area;
+
+                            if (x < 0 || x >= PSP_MENUFONT_W
+                             || y < 0 || y >= PSP_MENUFONT_H)
+                            {
+                                continue;
+                            }
+                            area = M_PSPMenuFontOverlap(x, fx)
+                                 * M_PSPMenuFontOverlap(y, fy);
+                            sum[y][x][0] += rgb[0] * area;
+                            sum[y][x][1] += rgb[1] * area;
+                            sum[y][x][2] += rgb[2] * area;
+                            sum[y][x][3] += area;
+                        }
+                    }
+                }
+            }
+        }
+        for (y = 0; y < PSP_MENUFONT_H; ++y)
+        {
+            for (x = 0; x < PSP_MENUFONT_W; ++x)
+            {
+                const int *p = sum[y][x];
+
+                psp_menufont[c][y][x] = p[3] * 2 < full
+                    ? PSP_TRANSPARENT_INDEX
+                    : M_PSPNearestColor(pal, p[0] / p[3], p[1] / p[3],
+                                        p[2] / p[3]);
+            }
+        }
+    }
+    W_ReleaseLumpName(DEH_String("PLAYPAL"));
+}
+
+// Writes text ({X} and so on are button glyphs, at their usual size) if draw
+// is set; returns its width. tr: a colour translation, or NULL.
+static int M_PSPMenuText(int x, int y, const char *text, const byte *tr,
+                         boolean draw)
+{
+    static boolean built = false;
+    int at = 0;             // in 1/DEN pixels
+    const char *ch;
+
+    if (!built)
+    {
+        M_PSPBuildMenuFont();
+        built = true;
+    }
+
+    for (ch = text; *ch != '\0'; ++ch)
+    {
+        int left = x + (at + PSP_MENUFONT_DEN / 2) / PSP_MENUFONT_DEN;
+        int c, i, j;
+
+        if (M_PSPIsGlyph(ch))
+        {
+            if (draw)
+            {
+                M_PSPDrawGlyph(M_PSPGlyphKind(ch[1]), left, y + 1);
+            }
+            at += PSP_GLYPH_ADVANCE * PSP_MENUFONT_DEN;
+            ch += 2;
+            continue;
+        }
+        c = toupper(*ch) - HU_FONTSTART;
+        if (c < 0 || c >= HU_FONTSIZE)
+        {
+            at += 4 * PSP_MENUFONT_NUM;     // M_WriteText's space
+            continue;
+        }
+        for (j = 0; draw && j < PSP_MENUFONT_H; ++j)
+        {
+            for (i = 0; i < PSP_MENUFONT_W; ++i)
+            {
+                int pixel = psp_menufont[c][j][i];
+
+                if (pixel != PSP_TRANSPARENT_INDEX
+                 && left + i >= 0 && left + i < SCREENWIDTH
+                 && y + j >= 0 && y + j < SCREENHEIGHT)
+                {
+                    I_VideoBuffer[(y + j) * SCREENWIDTH + left + i] =
+                        tr != NULL ? tr[pixel] : pixel;
+                }
+            }
+        }
+        at += SHORT(hu_font[c]->width) * PSP_MENUFONT_NUM;
+    }
+    return (at + PSP_MENUFONT_DEN - 1) / PSP_MENUFONT_DEN;
+}
+
+static int M_PSPMenuTextWidth(const char *text)
+{
+    return M_PSPMenuText(0, 0, text, NULL, false);
+}
+
+// In a row of a list: y is where text of the font's own size would start.
+static void M_PSPRowText(int x, int y, const char *text)
+{
+    M_PSPMenuText(x, y - 1, text, NULL, true);
+}
+
+// The line below a list.
+static void M_PSPListHint(const char *text)
+{
+    M_PSPMenuText(160 - M_PSPMenuTextWidth(text) / 2, 156, text, NULL, true);
+}
+
+//
 // Options > Controls: rebind the PSP buttons. Bindings are
 // SDL_GameControllerButton numbers (see m_controls.c). Menu navigation
 // itself is fixed (Cross confirms, Circle goes back, Start opens/closes),
@@ -1906,8 +2105,9 @@ static void M_DrawPSPControls(void);
 
 #define PSP_CONTROLS_TOP     40     // y of the first visible row
 #define PSP_CONTROLS_TITLE_Y 21     // centre row of the page title
-#define PSP_CONTROLS_X       66     // the labels
-#define PSP_CONTROLS_VALUE_X (PSP_CONTROLS_X + 138)     // buttons, sliders
+#define PSP_CONTROLS_X       28     // the labels
+#define PSP_CONTROLS_VALUE_X (PSP_CONTROLS_X + 184)     // buttons, sliders
+#define PSP_LIST_SKULL_NUDGE 8      // the skull, nearer to them than usual
 
 static void M_PSPDeadZone(int choice);
 static void M_PSPPrecisionZone(int choice);
@@ -2068,6 +2268,14 @@ static void M_PSPAlwaysRun(int choice)
 {
     psp_always_run = !psp_always_run;
     M_SaveDefaults();       // leaving with HOME doesn't
+}
+
+// Options: status bar, minimal HUDs, nothing. Seen at once behind the menu.
+static void M_PSPHud(int choice)
+{
+    psp_hud = (psp_hud + 1) % PSP_NUM_HUDS;
+    R_SetViewSize(screenblocks, detailLevel);
+    M_SaveDefaults();
 }
 
 // Sound Volume: what plays the music, if it can. The Ultrasound is left out
@@ -2378,8 +2586,8 @@ static void M_PSPWriteTextTr(int x, int y, const char *s, const byte *tr);
 static void M_PSPHeadingRow(int y, const char *heading)
 {
     M_PSPHelpInit();
-    M_PSPWriteTextTr(160 - M_StringWidth(heading) / 2, y, heading,
-                     psp_help_gold);
+    M_PSPMenuText(160 - M_PSPMenuTextWidth(heading) / 2, y - 1, heading,
+                  psp_help_gold, true);
 }
 
 // A button turn speed, shown in degrees per second.
@@ -2389,7 +2597,7 @@ static void M_PSPButtonSpeedRow(int y, const char *name, int speed)
 
     M_snprintf(label, sizeof(label), "%s %d", name,
                (speed * 360 * TICRATE + 32768) / 65536);
-    M_WriteText(PSPControlsDef.x, y, label);
+    M_PSPRowText(PSPControlsDef.x, y, label);
     M_PSPDrawSlider(PSP_CONTROLS_VALUE_X, y - 3, speed,
                     PSP_BUTTON_SPEED_MIN, PSP_BUTTON_SPEED_MAX);
 }
@@ -2401,18 +2609,18 @@ static void M_PSPControlsRow(int row, int y)
     if (control >= 0 && control < NUM_PSP_CONTROLS)
     {
         // With always run on, the run button walks.
-        M_WriteText(PSPControlsDef.x, y,
+        M_PSPRowText(PSPControlsDef.x, y,
                     psp_control_list[control].binding == &joybspeed
                         && psp_always_run
                         ? "WALK (HOLD)" : psp_control_list[control].label);
 
         if (psp_bind_state != PSP_BIND_IDLE && control == psp_bind_row)
         {
-            M_WriteText(PSP_CONTROLS_VALUE_X, y, "BUTTON OR STICK");
+            M_PSPRowText(PSP_CONTROLS_VALUE_X, y, "PRESS NOW");
         }
         else
         {
-            M_WriteText(PSP_CONTROLS_VALUE_X, y,
+            M_PSPRowText(PSP_CONTROLS_VALUE_X, y,
                         M_PSPButtonName(*psp_control_list[control].binding));
         }
     }
@@ -2422,7 +2630,7 @@ static void M_PSPControlsRow(int row, int y)
 
         M_snprintf(label, sizeof(label), "STICK DEADZONE %d%%",
                    psp_stick_dead_zone);
-        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPRowText(PSPControlsDef.x, y, label);
 
         // The thermometer (13 px tall) centred on the 7 px text line.
         M_PSPDrawSlider(PSP_CONTROLS_VALUE_X, y - 3, psp_stick_dead_zone,
@@ -2434,7 +2642,7 @@ static void M_PSPControlsRow(int row, int y)
 
         // Degrees per second at full deflection.
         M_snprintf(label, sizeof(label), "TURN SPEED %d", psp_turn_speed);
-        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPRowText(PSPControlsDef.x, y, label);
         M_PSPDrawSlider(PSP_CONTROLS_VALUE_X, y - 3, psp_turn_speed,
                         PSP_TURN_SPEED_MIN, PSP_TURN_SPEED_MAX);
     }
@@ -2453,7 +2661,7 @@ static void M_PSPControlsRow(int row, int y)
         {
             M_snprintf(label, sizeof(label), "EDGE SPEED OFF");
         }
-        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPRowText(PSPControlsDef.x, y, label);
         M_PSPDrawSlider(PSP_CONTROLS_VALUE_X, y - 3, psp_edge_speed,
                         0, PSP_EDGE_SPEED_MAX);
     }
@@ -2463,7 +2671,7 @@ static void M_PSPControlsRow(int row, int y)
 
         M_snprintf(label, sizeof(label), "EDGE RAMP %d.%02d S",
                    psp_edge_ramp / 100, psp_edge_ramp % 100);
-        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPRowText(PSPControlsDef.x, y, label);
         if (psp_edge_speed > psp_turn_speed)
         {
             M_PSPDrawSlider(PSP_CONTROLS_VALUE_X, y - 3, psp_edge_ramp,
@@ -2471,7 +2679,7 @@ static void M_PSPControlsRow(int row, int y)
         }
         else
         {
-            M_WriteText(PSP_CONTROLS_VALUE_X, y, "NOT USED");
+            M_PSPRowText(PSP_CONTROLS_VALUE_X, y, "NOT USED");
         }
     }
     else if (row == PSP_ROW_PRECISION_ZONE
@@ -2483,7 +2691,7 @@ static void M_PSPControlsRow(int row, int y)
         M_snprintf(label, sizeof(label), zone ? "PRECISION ZONE %d%%"
                                               : "PRECISION SPEED %d%%",
                    zone ? psp_precision_zone : psp_precision_speed);
-        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPRowText(PSPControlsDef.x, y, label);
 
         if (zone)
         {
@@ -2517,7 +2725,7 @@ static void M_PSPControlsRow(int row, int y)
 
         M_snprintf(label, sizeof(label), "START TIME %d.%02d S",
                    hundredths / 100, hundredths % 100);
-        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPRowText(PSPControlsDef.x, y, label);
         M_PSPDrawSlider(PSP_CONTROLS_VALUE_X, y - 3, psp_button_start_tics,
                         0, PSP_BUTTON_TIME_MAX);
     }
@@ -2527,7 +2735,7 @@ static void M_PSPControlsRow(int row, int y)
 
         M_snprintf(label, sizeof(label), "RAMP TIME %d.%02d S",
                    psp_button_ramp / 100, psp_button_ramp % 100);
-        M_WriteText(PSPControlsDef.x, y, label);
+        M_PSPRowText(PSPControlsDef.x, y, label);
         M_PSPDrawSlider(PSP_CONTROLS_VALUE_X, y - 3, psp_button_ramp,
                         0, PSP_BUTTON_RAMP_MAX);
     }
@@ -2541,7 +2749,7 @@ static void M_PSPControlsRow(int row, int y)
     }
     else if (row == PSP_ROW_RESET)
     {
-        M_WriteText(PSPControlsDef.x, y, "RESET TO DEFAULTS");
+        M_PSPRowText(PSPControlsDef.x, y, "RESET TO DEFAULTS");
     }
 }
 
@@ -2612,7 +2820,11 @@ static void M_DrawPSPControls(void)
                         && itemOn < PSP_ROW_CONTROLS + NUM_PSP_CONTROLS
                          ? "{T} reset all   {S} unbind" : "{T} reset all";
 
-        M_WriteText(160 - M_StringWidth(hint) / 2, 157, hint);
+        M_PSPListHint(hint);
+    }
+    else
+    {
+        M_PSPListHint("any button or stick direction");
     }
 }
 
@@ -2687,8 +2899,7 @@ static menuitem_t PSPCheatsMenu[PSP_NUM_CHEATS] =
     {1, "", M_PSPCheatSelect, 0},
 };
 
-#define PSP_CHEATS_X        44      // what it does
-#define PSP_CHEATS_CODE_X   190     // the code
+#define PSP_CHEATS_X        28      // what it does
 #define PSP_CHEATS_VALUE_X  316     // right end of its state
 
 static menu_t PSPCheatsDef =
@@ -2842,15 +3053,10 @@ static void M_PSPCheatSelect(int choice)
 static void M_PSPCheatsRow(int row, int y)
 {
     const player_t *player = &players[consoleplayer];
-    const char *code = psp_cheat_list[row].code;
     const char *value = "";
     char text[16];
     int on = -1;
 
-    if (row == PSP_CHEAT_NOCLIP && logical_gamemission == doom)
-    {
-        code = "IDSPISPOPD";
-    }
     if (row == PSP_CHEAT_LEVEL)
     {
         M_PSPCheatLevelName(text, psp_cheat_episode, psp_cheat_map);
@@ -2893,9 +3099,8 @@ static void M_PSPCheatsRow(int row, int y)
         }
     }
 
-    M_WriteText(PSP_CHEATS_X, y, psp_cheat_list[row].label);
-    M_WriteText(PSP_CHEATS_CODE_X, y, code);
-    M_WriteText(PSP_CHEATS_VALUE_X - M_StringWidth(value), y, value);
+    M_PSPRowText(PSP_CHEATS_X, y, psp_cheat_list[row].label);
+    M_PSPRowText(PSP_CHEATS_VALUE_X - M_PSPMenuTextWidth(value), y, value);
 }
 
 // Scrolls like the Controls page.
@@ -2942,6 +3147,16 @@ static void M_DrawPSPCheats(void)
         M_PSPDrawArrow(160,
                        PSP_CONTROLS_TOP + LINEHEIGHT * PSP_CONTROLS_ROWS - 4,
                        false);
+    }
+
+    // The selected one's code: no room for it in the rows.
+    {
+        char text[24];
+
+        M_snprintf(text, sizeof(text), "CODE: %s",
+                   itemOn == PSP_CHEAT_NOCLIP && logical_gamemission == doom
+                       ? "IDSPISPOPD" : psp_cheat_list[itemOn].code);
+        M_PSPListHint(text);
     }
 }
 
@@ -4613,16 +4828,22 @@ void M_Drawer (void)
 #ifdef __PSP__
     // Follow the lowered Options > Controls entry.
     if (currentMenu == &OptionsDef
-     && itemOn == psp_controls - (psp_no_screensize ? 2 : 0))
+     && itemOn == psp_controls - (psp_no_screensize ? 1 : 0))
     {
         y += PSP_CONTROLS_ENTRY_DROP
            - (psp_controls_patch != NULL ? PSP_FREEDOOM_CONTROLS_RAISE : 0);
     }
     if (currentMenu == &OptionsDef
-     && itemOn == psp_alwaysrun - (psp_no_screensize ? 2 : 0))
+     && itemOn == psp_alwaysrun - (psp_no_screensize ? 1 : 0))
     {
         y += PSP_CONTROLS_ENTRY_DROP
            - (psp_alwaysrun_patch != NULL ? PSP_RUN_RAISE : 0);
+    }
+    if (currentMenu == &OptionsDef && psp_no_screensize
+     && itemOn == scrnsize)
+    {
+        y += PSP_CONTROLS_ENTRY_DROP
+           - (psp_hud_patch != NULL ? PSP_FREEDOOM_CONTROLS_RAISE : 0);
     }
     if (currentMenu == &SoundDef && itemOn == psp_musictype)
     {
@@ -4630,13 +4851,17 @@ void M_Drawer (void)
            - (psp_music_patch != NULL ? PSP_FREEDOOM_CONTROLS_RAISE : 0);
     }
     if (currentMenu == &OptionsDef
-     && itemOn == psp_cheats - (psp_no_screensize ? 2 : 0))
+     && itemOn == psp_cheats - (psp_no_screensize ? 1 : 0))
     {
         y += PSP_CONTROLS_ENTRY_DROP
            - (psp_cheats_patch != NULL ? PSP_FREEDOOM_CONTROLS_RAISE : 0);
     }
 #endif
 #ifdef __PSP__
+    if (currentMenu == &PSPControlsDef || currentMenu == &PSPCheatsDef)
+    {
+        x += PSP_LIST_SKULL_NUDGE;
+    }
     // No skull on the Read This! pages (user, 2026-12-17).
     if (currentMenu != &ReadDef1 && currentMenu != &ReadDef2)
 #endif
@@ -4710,13 +4935,21 @@ void M_Init (void)
     {
 	int i;
 
-	// Remove "Screen Size" and the slider row below it.
-	for (i = scrnsize; i + 2 < opt_end; ++i)
+	// "HUD" in place of "Screen Size", without the slider row below it.
+	OptionsMenu[scrnsize].status = 1;
+	OptionsMenu[scrnsize].name[0] = '\0';   // drawn in M_DrawOptions
+	OptionsMenu[scrnsize].routine = M_PSPHud;
+	OptionsMenu[scrnsize].alphaKey = 'h';
+	for (i = option_empty1; i + 1 < opt_end; ++i)
 	{
-	    OptionsMenu[i] = OptionsMenu[i + 2];
+	    OptionsMenu[i] = OptionsMenu[i + 1];
 	}
-	OptionsDef.numitems = opt_end - 2;
+	OptionsDef.numitems = opt_end - 1;
 	psp_no_screensize = true;
+	if (psp_hud < 0 || psp_hud >= PSP_NUM_HUDS)
+	{
+	    psp_hud = PSP_HUD_CLASSIC;
+	}
     }
 #endif
     messageToPrint = 0;
@@ -4835,6 +5068,15 @@ void M_Init (void)
                     "doom-bigfont-gravis", "freedoom-big-gravis"},
                 {&psp_music_type_patch[PSP_MUSIC_ADLIB],
                     "doom-bigfont-adlib", "freedoom-big-adlib"},
+                {&psp_hud_patch, "doom-bigupper-hud", "freedoom-big-hud"},
+                {&psp_hud_choice_patch[PSP_HUD_CLASSIC],
+                    "doom-bigupper-classic", "freedoom-big-classic"},
+                {&psp_hud_choice_patch[PSP_HUD_MINIMAL1],
+                    "doom-bigupper-minimal-1", "freedoom-big-minimal-1"},
+                {&psp_hud_choice_patch[PSP_HUD_MINIMAL2],
+                    "doom-bigupper-minimal-2", "freedoom-big-minimal-2"},
+                {&psp_hud_choice_patch[PSP_HUD_OFF],
+                    "doom-bigupper-off", "freedoom-big-off"},
             };
             int i;
 
@@ -4848,7 +5090,7 @@ void M_Init (void)
             W_ReleaseLumpName(DEH_String("PLAYPAL"));
             if (psp_sound_patch != NULL)
             {
-                OptionsMenu[soundvol - (psp_no_screensize ? 2 : 0)].name[0]
+                OptionsMenu[soundvol - (psp_no_screensize ? 1 : 0)].name[0]
                     = '\0';
             }
         }

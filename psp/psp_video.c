@@ -27,6 +27,7 @@
 #include <pspkernel.h>
 #include <sys/stat.h>
 
+#include "psp_hud.h"
 #include "psp_launcher.h"
 #include "psp_video.h"
 
@@ -349,6 +350,62 @@ static void DrawLabel(void)
                    GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D,
                    2, 0, v);
     sceGuDisable(GU_BLEND);
+}
+
+// The HUD's pictures, the same way as the label: hud_next is drawn into
+// during the frame, hud_pix is what the GPU reads.
+#define HUD_TEX_H       64
+#define HUD_SIDE_GAP    8       // screen pixels from the screen's edges
+#define HUD_BOTTOM_GAP  6
+static unsigned char __attribute__((aligned(16)))
+    hud_pix[2][PSP_HUD_STRIDE * HUD_TEX_H];
+static unsigned char hud_next[2][PSP_HUD_STRIDE * PSP_HUD_H];
+static int hud_changed, hud_shown;
+
+unsigned char *PSPVideo_HudPicture(int side)
+{
+    hud_changed = 1;
+    return hud_next[side];
+}
+
+void PSPVideo_ShowHud(int show)
+{
+    hud_shown = show;
+}
+
+// With the 2D layer's state (its CLUT and blending) set.
+static void DrawHud(void)
+{
+    float sw = (float) PSP_HUD_W * dest_w / FRAME_W;
+    float sh = (float) PSP_HUD_H * dest_h / FRAME_H;
+    int side;
+
+    for (side = 0; side < 2; ++side)
+    {
+        vertex_t *v = sceGuGetMemory(2 * sizeof(vertex_t));
+        float x = side == 0 ? HUD_SIDE_GAP : SCREEN_W - HUD_SIDE_GAP - sw;
+        float y = SCREEN_H - HUD_BOTTOM_GAP - sh;
+
+        sceGuTexImage(0, PSP_HUD_STRIDE, HUD_TEX_H, PSP_HUD_STRIDE,
+                      hud_pix[side]);
+        sceGuTexFilter(filter, filter);
+        sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+        sceGuTexFlush();
+
+        v[0].u = 0.0f;
+        v[0].v = 0.0f;
+        v[0].x = x;
+        v[0].y = y;
+        v[0].z = 0.0f;
+        v[1].u = (float) PSP_HUD_W;
+        v[1].v = (float) PSP_HUD_H;
+        v[1].x = x + sw;
+        v[1].y = y + sh;
+        v[1].z = 0.0f;
+        sceGuDrawArray(GU_SPRITES,
+                       GU_TEXTURE_32BITF | GU_VERTEX_32BITF
+                         | GU_TRANSFORM_2D, 2, 0, v);
+    }
 }
 
 // The submitted frame is drawn: show it from the next vertical blank
@@ -689,6 +746,20 @@ static void PresentFrame(void (*overlay)(void))
         memcpy(label_pix, label_next, sizeof(label_pix));
         sceKernelDcacheWritebackRange(label_pix, sizeof(label_pix));
     }
+    if (hud_changed)
+    {
+        int side;
+
+        for (side = 0; side < 2; ++side)
+        {
+            // The texture's rows below the picture stay transparent (a
+            // filtered bottom row may touch the first).
+            memset(hud_pix[side], transparent_index, sizeof(hud_pix[side]));
+            memcpy(hud_pix[side], hud_next[side], sizeof(hud_next[side]));
+        }
+        sceKernelDcacheWritebackRange(hud_pix, sizeof(hud_pix));
+        hud_changed = 0;
+    }
 
 
     // This list's own copy of the palette.
@@ -811,6 +882,10 @@ static void PresentFrame(void (*overlay)(void))
         sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGBA);
         sceGuEnable(GU_BLEND);
         sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+        if (hud_shown)
+        {
+            DrawHud();
+        }
     }
     else
     {

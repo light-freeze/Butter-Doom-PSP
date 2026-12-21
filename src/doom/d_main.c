@@ -361,6 +361,15 @@ boolean D_Display (void)
 
     // menus go directly to the screen
     M_Drawer ();          // menu is drawn even on top of everything
+#ifdef __PSP__
+    if (psp_render_native)
+    {
+	// Not beside a Read This! page.
+	ST_PSPUpdateHud(psp_drew_3d && !inhelpscreens
+			&& (psp_hud == PSP_HUD_MINIMAL1
+			 || psp_hud == PSP_HUD_MINIMAL2));
+    }
+#endif
     NetUpdate ();         // send out any new accumulation
 
     return wipe;
@@ -448,6 +457,7 @@ void D_BindVariables(void)
     M_BindIntVariable("show_endoom",            &show_endoom);
 #ifdef __PSP__
     M_BindIntVariable("psp_always_run",         &psp_always_run);
+    M_BindIntVariable("psp_hud",                &psp_hud);
 #endif
     M_BindIntVariable("show_diskicon",          &show_diskicon);
 

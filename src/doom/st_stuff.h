@@ -45,6 +45,24 @@ void ST_Ticker (void);
 // Called by main loop.
 void ST_Drawer (boolean fullscreen, boolean refresh);
 
+#ifdef __PSP__
+// Options > HUD (native widescreen): the status bar, health/armor/ammo in the
+// screen's corners, the same with the face, or nothing. Without the bar the view is vanilla's full
+// screen one (r_main.c PSP_NativeViewSize).
+enum
+{
+    PSP_HUD_CLASSIC,
+    PSP_HUD_MINIMAL1,
+    PSP_HUD_MINIMAL2,
+    PSP_HUD_OFF,
+    PSP_NUM_HUDS
+};
+extern int psp_hud;
+
+// Every frame: puts the minimal HUD on the screen, or takes it off.
+void ST_PSPUpdateHud(boolean show);
+#endif
+
 // Called when the console player is spawned on each level.
 void ST_Start (void);
 

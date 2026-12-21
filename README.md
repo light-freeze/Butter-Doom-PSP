@@ -281,6 +281,18 @@ step up as well, set the start time to 0.14 and the ramp time to 0.
 
 "Reset to defaults" (or Triangle anywhere on the page) restores the original layout and settings, after asking.
 
+## HUD
+
+**Options > HUD** (widescreen only) chooses what is on the screen while you play:
+
+- **Classic**: Doom's status bar (the default).
+- **Minimal 1**: health and armor in the bottom left corner, ammo and the keys you have in the bottom right one.
+- **Minimal 2**: the same with the status bar's face beside the health.
+- **Off**: nothing.
+
+Without the status bar the view is the original's full-screen one: the horizon is in the middle of the screen and the
+weapon sits lower. The automap always has the status bar.
+
 ## Settings
 
 Most settings are in the menus. A few more are in `chocolate-doom.cfg` in the game folder (created on the first run):

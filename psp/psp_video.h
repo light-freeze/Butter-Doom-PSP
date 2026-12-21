@@ -58,6 +58,13 @@ void PSPVideo_SetPanel(const unsigned char *flat, int width);
 void PSPVideo_SetSideLabel(const unsigned char *pix, int w, int h, int right,
                            int gap, int bottom_gap, int transparent);
 
+// The minimal HUD (native widescreen): two pictures in the bottom corners of
+// the screen, over the 3D view and under the 2D frame, scaled like it. Draw
+// them (psp_hud.h) into PSPVideo_HudPicture's buffers, side 0 left, 1 right;
+// they stay until drawn again. Shown from PSPVideo_ShowHud(1) to (0).
+unsigned char *PSPVideo_HudPicture(int side);
+void PSPVideo_ShowHud(int show);
+
 // Native widescreen melt wipe over the whole screen: MeltStart captures the
 // frame on screen (the outgoing one); each MeltStep(tics) advances the melt
 // like f_wipe.c's and returns 1 when it is done. Present() draws it on top.

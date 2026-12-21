@@ -59,6 +59,12 @@
 #include "dstrings.h"
 #include "sounds.h"
 
+#ifdef __PSP__
+#include "p_setup.h"
+#include "psp_hud.h"
+#include "psp_video.h"
+#endif
+
 //
 // STATUS BAR DATA
 //
@@ -1013,6 +1019,142 @@ void ST_Drawer (boolean fullscreen, boolean refresh)
     else ST_diffDraw();
 
 }
+
+#ifdef __PSP__
+int psp_hud = PSP_HUD_CLASSIC;
+
+// A thing's sprite, or NULL if the WAD hasn't got it (the shareware one has
+// no cells). Not kept: only for drawing it now.
+static patch_t *ST_PSPHudIcon(const char *name)
+{
+    int lump = W_CheckNumForName(name);
+
+    return lump >= 0 ? W_CacheLumpNum(lump, PU_STATIC) : NULL;
+}
+
+static void ST_PSPFreeHudIcon(const char *name)
+{
+    int lump = W_CheckNumForName(name);
+
+    if (lump >= 0)
+    {
+        W_ReleaseLumpNum(lump);
+    }
+}
+
+// The key to show for a colour (0-2, as in cards[]), or -1: the kind the
+// level has it as. A colour the level hasn't got (from a cheat) is a skull if
+// all the level's keys are skulls, else a keycard (user, 2026-12-21; the
+// status bar shows three skulls after the cheat).
+static int ST_PSPHudKey(int color)
+{
+    boolean card = plyr->cards[color], skull = plyr->cards[color + 3];
+    boolean level_card = (psp_level_keys & (1 << color)) != 0;
+    boolean level_skull = (psp_level_keys & (1 << (color + 3))) != 0;
+    boolean show_skull;
+
+    if (!card && !skull)
+    {
+        return -1;
+    }
+    if (level_card && level_skull)
+    {
+        show_skull = !card;
+    }
+    else if (level_card || level_skull)
+    {
+        show_skull = level_skull;
+    }
+    else
+    {
+        // Bits 0-2 are the keycards, 3-5 the skulls.
+        show_skull = psp_level_keys != 0 && (psp_level_keys & 7) == 0;
+    }
+    return show_skull ? color + 3 : color;
+}
+
+void ST_PSPUpdateHud(boolean show)
+{
+    // By ammotype_t.
+    static const char *const ammo_icons[NUMAMMO] =
+    {
+        "CLIPA0", "SHELA0", "CELLA0", "ROCKA0",
+    };
+    // What the pictures show: health, armor, its type, the face; the ammo,
+    // its type, the keys.
+    static int left[4], right[5];
+    static boolean have_drawn = false;
+    int new_left[4], new_right[5];
+    boolean draw_left, draw_right;
+    psp_hud_t hud;
+    ammotype_t ammo;
+    int i;
+
+    PSPVideo_ShowHud(show);
+    if (!show)
+    {
+        return;
+    }
+
+    ammo = weaponinfo[plyr->readyweapon].ammo;
+    new_left[0] = plyr->health;
+    new_left[1] = plyr->armorpoints;
+    new_left[2] = plyr->armortype;
+    new_left[3] = psp_hud == PSP_HUD_MINIMAL2 ? st_faceindex : -1;
+    new_right[0] = ammo < NUMAMMO ? plyr->ammo[ammo] : -1;
+    new_right[1] = ammo;
+    for (i = 0; i < 3; ++i)
+    {
+        new_right[2 + i] = ST_PSPHudKey(i);
+    }
+    draw_left = !have_drawn || memcmp(left, new_left, sizeof(left)) != 0;
+    draw_right = !have_drawn || memcmp(right, new_right, sizeof(right)) != 0;
+    if (!draw_left && !draw_right)
+    {
+        return;
+    }
+    memcpy(left, new_left, sizeof(left));
+    memcpy(right, new_right, sizeof(right));
+    have_drawn = true;
+
+    // The lumps are PU_STATIC while in use: loading one mustn't throw out
+    // another.
+    memset(&hud, 0, sizeof(hud));
+    hud.palette = W_CacheLumpNum(lu_palette, PU_STATIC);
+    hud.transparent = PSP_TRANSPARENT_INDEX;
+    hud.digits = tallnum;
+
+    if (draw_left)
+    {
+        const char *armor_icon = plyr->armortype == 2 ? "ARM2A0" : "ARM1A0";
+
+        hud.health = left[0];
+        hud.armor = left[1];
+        hud.health_icon = ST_PSPHudIcon("MEDIA0");
+        hud.armor_icon = ST_PSPHudIcon(armor_icon);
+        hud.face = left[3] >= 0 ? faces[left[3]] : NULL;
+        PSPHud_DrawLeft(PSPVideo_HudPicture(0), &hud);
+        ST_PSPFreeHudIcon("MEDIA0");
+        ST_PSPFreeHudIcon(armor_icon);
+    }
+    if (draw_right)
+    {
+        hud.ammo = right[0];
+        hud.ammo_icon = ammo < NUMAMMO ? ST_PSPHudIcon(ammo_icons[ammo])
+                                       : NULL;
+        for (i = 0; i < 3; ++i)
+        {
+            hud.keys[i] = right[2 + i] >= 0 ? keys[right[2 + i]] : NULL;
+        }
+        PSPHud_DrawRight(PSPVideo_HudPicture(1), &hud);
+        if (ammo < NUMAMMO)
+        {
+            ST_PSPFreeHudIcon(ammo_icons[ammo]);
+        }
+    }
+    W_ReleaseLumpNum(lu_palette);
+}
+#endif
 
 typedef void (*load_callback_t)(const char *lumpname, patch_t **variable);
 

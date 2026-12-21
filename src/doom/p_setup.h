@@ -33,6 +33,11 @@ P_SetupLevel
   int		playermask,
   skill_t	skill);
 
+#ifdef __PSP__
+// The keys that are things in this level: bit n for card_t n.
+extern int psp_level_keys;
+#endif
+
 // Called by startup code.
 void P_Init (void);
 
