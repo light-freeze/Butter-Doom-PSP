@@ -240,11 +240,19 @@ static int KernelCall(unsigned int function, unsigned int arg1,
 void PSP_SysButtonsInit(void)
 {
     unsigned int find, controller, impose;
-    int result;
+    int result, i;
 
     if (slot_count > 0)
     {
         return;
+    }
+
+    // The game picker may have used them before: forget a button that was
+    // down when they were put back, and its presses.
+    held = 0;
+    for (i = 0; i < PSP_SYSBTN_COUNT; ++i)
+    {
+        handled[i] = presses[i];
     }
 
     // sceKernelFindModuleByName (LoadCoreForKernel).
@@ -283,7 +291,7 @@ void PSP_SysButtonsShutdown(void)
 {
     if (slot_count > 0)
     {
-        blocked = 0;
+        PSP_SysButtonsSetBlocked(0);
         KernelCall(KernelAddress((const void *) Remove), 0, 0);
     }
 }

@@ -884,47 +884,31 @@ static void PresentFrame(void (*overlay)(void))
 
 }
 
-// Screenshots: screenshots/<game>_NNNN.bmp beside the EBOOT, numbered on
+// Screenshots: screenshots/<name>_NNNN.bmp beside the EBOOT, numbered on
 // from the last one there.
 #define SHOT_ROWS   16      // rows written at a time
-static int shot_next = 1;
 
-const char *PSPVideo_Screenshot(void)
+const char *PSPVideo_SaveScreen(const unsigned int *front, const char *name,
+                                int *next)
 {
     static char path[96];
     static unsigned char rows[SHOT_ROWS * SCREEN_W * 3];
-    const unsigned int *front;
     unsigned char header[54];
     unsigned int data_bytes = SCREEN_W * SCREEN_H * 3;
-    const char *game = PSP_GameName();
     struct stat st;
     FILE *f;
     int x, y, n;
 
-    if (!initialized)
-    {
-        printf("Screenshot: needs the native video (psp_native_video 1)\n");
-        return NULL;
-    }
-
-    // The frame on screen: the last one presented, finished and swapped.
-    // Nothing draws into it before the next Present.
-    CompletePending();
-    front = (const unsigned int *)
-        (((unsigned int) sceGeEdramGetAddr()
-          + (draw_offset == 0 ? FB_BYTES : 0)) | 0x40000000);
-
     mkdir("screenshots", 0777);
-    for (; shot_next < 10000; ++shot_next)
+    for (; *next < 10000; ++*next)
     {
-        snprintf(path, sizeof(path), "screenshots/%s_%04d.bmp",
-                 game != NULL ? game : "doom", shot_next);
+        snprintf(path, sizeof(path), "screenshots/%s_%04d.bmp", name, *next);
         if (stat(path, &st) != 0)
         {
             break;
         }
     }
-    f = shot_next < 10000 ? fopen(path, "wb") : NULL;
+    f = *next < 10000 ? fopen(path, "wb") : NULL;
     if (f == NULL)
     {
         printf("Screenshot: can't create %s\n", path);
@@ -976,8 +960,28 @@ const char *PSPVideo_Screenshot(void)
         printf("Screenshot: writing %s failed\n", path);
         return NULL;
     }
-    ++shot_next;
+    ++*next;
     return path;
+}
+
+const char *PSPVideo_Screenshot(void)
+{
+    static int next = 1;
+    const char *game = PSP_GameName();
+
+    if (!initialized)
+    {
+        printf("Screenshot: needs the native video (psp_native_video 1)\n");
+        return NULL;
+    }
+
+    // The frame on screen: the last one presented, finished and swapped.
+    // Nothing draws into it before the next Present.
+    CompletePending();
+    return PSPVideo_SaveScreen((const unsigned int *)
+        (((unsigned int) sceGeEdramGetAddr()
+          + (draw_offset == 0 ? FB_BYTES : 0)) | 0x40000000),
+        game != NULL ? game : "doom", &next);
 }
 
 void PSPVideo_Shutdown(void)

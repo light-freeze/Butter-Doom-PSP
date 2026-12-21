@@ -81,6 +81,12 @@ int PSPVideo_PresentOverlay(void (*overlay)(void));
 // native video).
 const char *PSPVideo_Screenshot(void);
 
+// The same for any 480x272 picture (0xAABBGGRR, 512 pixels a line), as
+// screenshots/<name>_NNNN.bmp; *next is the first number to try (start at
+// 1). Works without the video running (the game picker).
+const char *PSPVideo_SaveScreen(const unsigned int *front, const char *name,
+                                int *next);
+
 void PSPVideo_Shutdown(void);
 
 #endif // __PSP__

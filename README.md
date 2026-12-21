@@ -197,6 +197,7 @@ Games that have a tile on the picker aren't listed.
 - A **PWAD** (a mod or map set) is loaded on top of the right game automatically: Doom II (or TNT/Plutonia if Doom II
   is missing) for `MAPxx` maps, Doom for `ExMy` maps. If that game's WAD is missing, the entry is dimmed.
 - An **IWAD** (a complete game, such as [Freedoom](https://freedoom.github.io/)) is started on its own.
+- The list's background is the selected WAD's title screen (for a PWAD without one, its game's).
 - Each custom WAD gets its own save folder (`saves/<wad name>/`) and music folder (`music/<wad name>/`).
 
 Only plain WAD files are supported, with what Chocolate Doom itself supports: vanilla-compatible (limit-removing
@@ -206,6 +207,7 @@ or Boom maps will not work), no `.pk3`, and DeHackEd patches inside a WAD are no
 
 The tiles show each game's title screen. To use your own picture, put a PNG at `launcher/doom.png`,
 `launcher/doom2.png`, `launcher/tnt.png` or `launcher/plutonia.png` (any size; it is cropped to 4:3).
+`launcher/<wad name>.png` does the same for the background of a custom WAD.
 
 ## Controls
 
@@ -236,7 +238,8 @@ movement on the D-pad. Moving, turning and strafing stay analog on the stick; an
 past halfway. Turning with buttons starts slowly and speeds up (less so while walking), with settings of its own.
 
 **Screenshot** is unbound by default. Bound, it works anywhere (in a level, on the automap, in the menus) and saves the
-screen as `screenshots/<game>_0001.bmp` and so on.
+screen as `screenshots/<game>_0001.bmp` and so on. It also works on the game picker and its list of custom WADs
+(`screenshots/picker_0001.bmp`), unless it is bound to a direction of the analog stick.
 
 The system buttons (music note, screen, volume up and volume down) can be bound to any control on the Controls page;
 HOME can't. A bound system button no longer does its system job (brightness, volume, sound mode) while the game runs;
@@ -263,6 +266,8 @@ system's.
 | Start | Open / close the menu |
 | Triangle (save list) | Rename a save |
 | Square (save and load lists) | Delete a save |
+| Square (Controls page) | Unbind the selected control |
+| Triangle (Controls page) | Reset all controls to defaults |
 
 ### Stick and button turn settings
 
@@ -274,7 +279,7 @@ precision speed (a slower range for fine aiming).
 the turn takes to ramp up, and the full speeds while running and walking. The speeds are Doom's own; for its sudden
 step up as well, set the start time to 0.14 and the ramp time to 0.
 
-"Reset to defaults" restores the original layout and settings.
+"Reset to defaults" (or Triangle anywhere on the page) restores the original layout and settings, after asking.
 
 ## Settings
 

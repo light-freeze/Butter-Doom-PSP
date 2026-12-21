@@ -44,6 +44,8 @@
 #include "psp_launcher.h"
 #include "psp_mp3music.h"
 #include "psp_platform.h"
+#include "psp_sysbuttons.h"
+#include "psp_video.h"
 
 typedef struct
 {
@@ -1751,6 +1753,29 @@ static void EndMusic(void)
     }
 }
 
+// The whole picture as large as fits the screen (out->pix NULL if there is
+// no memory for it).
+static void FitBackdrop(const image_t *src, image_t *out)
+{
+    int w = SCREEN_W, h = SCREEN_H;
+
+    if (src->aspect >= (float) SCREEN_W / SCREEN_H)
+    {
+        h = (int) (SCREEN_W / src->aspect + 0.5f);
+    }
+    else
+    {
+        w = (int) (SCREEN_H * src->aspect + 0.5f);
+    }
+    out->w = w < 1 ? 1 : w;
+    out->h = h < 1 ? 1 : h;
+    out->pix = malloc(out->w * out->h * sizeof(pixel32));
+    if (out->pix != NULL)
+    {
+        ResampleCover(src, out->pix, out->w, out->h, out->w);
+    }
+}
+
 static void LoadArt(int i)
 {
     psp_art_image_t bg;
@@ -1850,25 +1875,7 @@ static void LoadArt(int i)
     }
     else if (have_src)
     {
-        int w = SCREEN_W, h = SCREEN_H;
-
-        if (src.aspect >= (float) SCREEN_W / SCREEN_H)
-        {
-            h = (int) (SCREEN_W / src.aspect + 0.5f);
-        }
-        else
-        {
-            w = (int) (SCREEN_H * src.aspect + 0.5f);
-        }
-        art[i].backdrop.w = w < 1 ? 1 : w;
-        art[i].backdrop.h = h < 1 ? 1 : h;
-        art[i].backdrop.pix = malloc(art[i].backdrop.w * art[i].backdrop.h
-                                     * sizeof(pixel32));
-        if (art[i].backdrop.pix != NULL)
-        {
-            ResampleCover(&src, art[i].backdrop.pix, art[i].backdrop.w,
-                          art[i].backdrop.h, art[i].backdrop.w);
-        }
+        FitBackdrop(&src, &art[i].backdrop);
     }
 
     free(src.pix);
@@ -1926,6 +1933,8 @@ static int Step(int i, int dir)
 #define LIST_ROW        18
 #define LIST_ROWS       9
 #define LIST_MAX        256
+#define LIST_REST       8       // frames on a WAD before its picture loads
+#define LIST_BACKDROP   90      // its brightness under the list, of 256
 #define COLOR_LIST_BAR  RGB(0x5A, 0x44, 0x08)
 
 typedef struct
@@ -2096,18 +2105,88 @@ static void DrawArrow(int cx, int cy, int dir, pixel32 c)
     }
 }
 
+// The WAD's palette, or for a PWAD without one its game's (any game's, if
+// that is missing).
+static int CustomPalette(const custom_t *c, wad_t *wad, pixel32 *pal)
+{
+    int i, ok;
+
+    if (ReadPalette(wad, pal))
+    {
+        return 1;
+    }
+    for (i = c->base >= 0 ? c->base : 0; i < NUM_GAMES; ++i)
+    {
+        wad_t game;
+
+        if (games[i].present && WadOpen(&game, games[i].file))
+        {
+            ok = ReadPalette(&game, pal);
+            WadClose(&game);
+            if (ok)
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// The picture behind the list for a WAD, as for the tiles: the player's
+// launcher/<name>.png, else its title screen, both loaded into *own (whose
+// old picture is freed), else the one of the game a PWAD runs over, as it
+// shows that game's title screen. NULL if there is none.
+static const image_t *CustomBackdrop(const custom_t *c, image_t *own)
+{
+    image_t src;
+    char path[96];
+    int have_src;
+
+    free(own->pix);
+    memset(own, 0, sizeof(*own));
+    memset(&src, 0, sizeof(src));
+
+    snprintf(path, sizeof(path), "launcher/%.*s.png",
+             (int) (strlen(c->file) - 4), c->file);
+    have_src = LoadPng(path, &src);
+    if (!have_src)
+    {
+        wad_t wad;
+
+        if (WadOpen(&wad, c->file))
+        {
+            pixel32 pal[256];
+            int size;
+            unsigned char *p = WadRead(&wad, "TITLEPIC", &size);
+
+            // 320x200 shown at 4:3.
+            have_src = p != NULL && CustomPalette(c, &wad, pal)
+                    && DecodePatch(p, size, pal, &src, 4.0f / 3);
+            free(p);
+            WadClose(&wad);
+        }
+    }
+    if (have_src)
+    {
+        FitBackdrop(&src, own);
+        free(src.pix);
+    }
+
+    return own->pix != NULL ? own
+         : c->base >= 0 ? &art[c->base].backdrop : NULL;
+}
+
 static void DrawCustomList(const custom_t *list, int n, int sel, int top,
-                           int highlighted)
+                           const image_t *backdrop)
 {
     int i;
 
-    // The highlighted game's picture, dimmed under the list.
+    // The selected WAD's picture, dimmed under the list.
     FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
-    if (highlighted >= 0 && art[highlighted].backdrop.pix != NULL)
+    if (backdrop != NULL && backdrop->pix != NULL)
     {
-        const image_t *b = &art[highlighted].backdrop;
-
-        Blit(b, (SCREEN_W - b->w) / 2, (SCREEN_H - b->h) / 2, 90);
+        Blit(backdrop, (SCREEN_W - backdrop->w) / 2,
+             (SCREEN_H - backdrop->h) / 2, LIST_BACKDROP);
     }
 
     DrawTextCentred(SCREEN_W / 2, 24, "CUSTOM WADS", 2, 256);
@@ -2174,6 +2253,66 @@ static void DrawCustomList(const custom_t *list, int n, int sel, int top,
     Show();
 }
 
+//
+// The game's screenshot button (Options > Controls), here too.
+//
+
+static int shot_button;             // joyb_screenshot, or -1
+static unsigned int shot_sys_prev;
+
+static void StartScreenshots(void)
+{
+    shot_button = ReadSetting(EXTRA_CONFIG, "joyb_screenshot", 0, 31, -1);
+    if (PSP_IS_SYSBTN(shot_button))
+    {
+        PSP_SysButtonsInit();
+        PSP_SysButtonsSetBlocked(1u << (shot_button - PSP_SYSBTN_FIRST));
+        shot_sys_prev = PSP_SysButtonsRead();
+    }
+}
+
+// Saves the screen if its button was just pressed. Returns the presses left
+// for the picker: as in the game, the screenshot takes its button's, except
+// Triangle's, the only way to the custom WADs.
+static unsigned int CheckScreenshot(unsigned int pressed)
+{
+    static const unsigned int pad_button[] =    // joyb_* numbers (SDL's)
+    {
+        PSP_CTRL_CROSS, PSP_CTRL_CIRCLE, PSP_CTRL_SQUARE, PSP_CTRL_TRIANGLE,
+        PSP_CTRL_SELECT, 0, PSP_CTRL_START, 0, 0,
+        PSP_CTRL_LTRIGGER, PSP_CTRL_RTRIGGER,
+        PSP_CTRL_UP, PSP_CTRL_DOWN, PSP_CTRL_LEFT, PSP_CTRL_RIGHT,
+    };
+    static int next = 1;
+    unsigned int button = 0;
+    int shoot;
+
+    if (PSP_IS_SYSBTN(shot_button))
+    {
+        unsigned int now = PSP_SysButtonsRead();
+
+        shoot = (now & ~shot_sys_prev) != 0;
+        shot_sys_prev = now;
+    }
+    else
+    {
+        if (shot_button >= 0
+         && shot_button < (int) (sizeof(pad_button) / sizeof(*pad_button)))
+        {
+            button = pad_button[shot_button];
+        }
+        shoot = (pressed & button) != 0;
+    }
+
+    // The canvas is what's on screen: every drawing ends with Show. The
+    // sound tells that it was saved.
+    if (shoot && PSPVideo_SaveScreen(canvas, "picker", &next) != NULL)
+    {
+        PlaySound(&snd_move);
+    }
+    return pressed & ~(button & ~PSP_CTRL_TRIANGLE);
+}
+
 // The custom list until Circle or Triangle (returns -1) or a choice (its
 // index in *listp, which the caller frees).
 static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
@@ -2182,7 +2321,10 @@ static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
     SceCtrlData pad;
     custom_t *list;
     char last[80];
-    int n, sel = 0, top = 0, armed = 1, i;
+    int n, sel = 0, top = 0, armed = 1, rest = 0, i;
+    unsigned int missed = 0;
+    image_t own;                // the selected WAD's picture
+    const image_t *backdrop;
 
     n = ScanCustom(&list, highlighted);
     *listp = list;
@@ -2199,7 +2341,10 @@ static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
         }
     }
     top = sel >= LIST_ROWS ? sel - LIST_ROWS + 1 : 0;
-    DrawCustomList(list, n, sel, top, highlighted);
+    memset(&own, 0, sizeof(own));
+    backdrop = n > 0 ? CustomBackdrop(&list[sel], &own)
+             : highlighted >= 0 ? &art[highlighted].backdrop : NULL;
+    DrawCustomList(list, n, sel, top, backdrop);
 
     for (;;)
     {
@@ -2208,7 +2353,8 @@ static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
 
         sceDisplayWaitVblankStart();
         sceCtrlReadBufferPositive(&pad, 1);
-        pressed = pad.Buttons & ~*prev;
+        pressed = CheckScreenshot((pad.Buttons & ~*prev) | missed);
+        missed = 0;
         *prev = pad.Buttons;
 
         stick = pad.Ly - 128;
@@ -2225,6 +2371,7 @@ static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
         if (pressed & (PSP_CTRL_CIRCLE | PSP_CTRL_TRIANGLE))
         {
             PlaySound(&snd_move);
+            free(own.pix);
             return -1;
         }
         if (n == 0)
@@ -2252,6 +2399,7 @@ static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
               && CustomUsable(&list[sel]))
         {
             PlaySound(&snd_select);
+            free(own.pix);
             return sel;
         }
 
@@ -2267,7 +2415,20 @@ static int RunCustomList(custom_t **listp, int *count, unsigned int *prev,
             {
                 top = sel - LIST_ROWS + 1;
             }
-            DrawCustomList(list, n, sel, top, highlighted);
+            DrawCustomList(list, n, sel, top, backdrop);
+            rest = LIST_REST;
+        }
+        else if (rest > 0 && --rest == 0)
+        {
+            // Its picture, once the cursor stays: loading takes a moment.
+            // Buttons pressed and released meanwhile still count.
+            SceCtrlLatch latch;
+
+            sceCtrlReadLatch(&latch);
+            backdrop = CustomBackdrop(&list[sel], &own);
+            DrawCustomList(list, n, sel, top, backdrop);
+            sceCtrlReadLatch(&latch);
+            missed = latch.uiMake;
         }
     }
 }
@@ -2346,6 +2507,8 @@ const char *PSP_ChooseGame(void)
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 
+    StartScreenshots();
+
     // Buttons already down (e.g. Cross from the XMB) don't count.
     sceCtrlReadBufferPositive(&pad, 1);
     prev = pad.Buttons;
@@ -2359,7 +2522,7 @@ const char *PSP_ChooseGame(void)
         sceDisplayWaitVblankStart();
         CheckMusic();
         sceCtrlReadBufferPositive(&pad, 1);
-        pressed = pad.Buttons & ~prev;
+        pressed = CheckScreenshot(pad.Buttons & ~prev);
         prev = pad.Buttons;
 
         if (pressed & PSP_CTRL_TRIANGLE)
@@ -2462,6 +2625,8 @@ const char *PSP_ChooseGame(void)
     snprintf(chosen, sizeof(chosen), "%s", games[selected].file);
 
 start:
+    PSP_SysButtonsShutdown();       // I_InitJoystick takes them again
+
     // Until the engine's video takes over.
     FillRect(0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
     DrawTextCentred(SCREEN_W / 2, SCREEN_H / 2 - 4, "LOADING...", 2, 256);

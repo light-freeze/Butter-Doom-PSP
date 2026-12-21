@@ -2088,13 +2088,30 @@ static void M_PSPControls(int choice)
     M_SetupNextMenu(&PSPControlsDef);
 }
 
+// Back to the Controls page either way.
+static void M_PSPResetResponse(int key)
+{
+    psp_message_keeps_menu = true;
+    if (key == key_menu_confirm)
+    {
+        PSP_SetDefaultJoyButtons();
+        M_SaveDefaults();
+    }
+}
+
+// Triangle anywhere on the Controls page, or its "Reset to defaults" row.
+static void M_PSPResetControls(void)
+{
+    M_StartMessage("are you sure you want to reset controls?\n"
+                   "yes {X} no {O}", M_PSPResetResponse, true);
+    psp_message_gap_line = 0;
+}
+
 static void M_PSPControlsSelect(int choice)
 {
     if (choice == PSP_ROW_RESET)
     {
-        PSP_SetDefaultJoyButtons();
-        M_SaveDefaults();
-        S_StartSound(NULL, sfx_pistol);
+        M_PSPResetControls();
         return;
     }
 
@@ -2588,11 +2605,12 @@ static void M_DrawPSPControls(void)
                        false);
     }
 
-    // Square clears the selected control's button.
-    if (psp_bind_state == PSP_BIND_IDLE && itemOn >= PSP_ROW_CONTROLS
-     && itemOn < PSP_ROW_CONTROLS + NUM_PSP_CONTROLS)
+    // Triangle resets everything; Square clears the selected control's button.
+    if (psp_bind_state == PSP_BIND_IDLE)
     {
-        const char *hint = "{S} unbind";
+        const char *hint = itemOn >= PSP_ROW_CONTROLS
+                        && itemOn < PSP_ROW_CONTROLS + NUM_PSP_CONTROLS
+                         ? "{T} reset all   {S} unbind" : "{T} reset all";
 
         M_WriteText(160 - M_StringWidth(hint) / 2, 157, hint);
     }
@@ -3821,6 +3839,7 @@ boolean M_Responder (event_t* ev)
 #define MENU_JOYB_BACK    1
 #define MENU_JOYB_RENAME  3     // Triangle, on the save list
 #define MENU_JOYB_UNBIND  2     // Square, on the Controls page
+#define MENU_JOYB_RESET   3     // Triangle, on the Controls page
 #define MENU_JOYB_DELETE  2     // Square, on the save and load lists
 #else
 #define MENU_JOYB_CONFIRM joybfire
@@ -3868,6 +3887,13 @@ boolean M_Responder (event_t* ev)
              && currentMenu == &PSPControlsDef && !messageToPrint)
             {
                 M_PSPUnbind(itemOn);
+                return true;
+            }
+            if (JOY_BUTTON_PRESSED(MENU_JOYB_RESET)
+             && currentMenu == &PSPControlsDef && !messageToPrint)
+            {
+                S_StartSound(NULL, sfx_pistol);
+                M_PSPResetControls();
                 return true;
             }
 #endif
