@@ -44,7 +44,23 @@ planefunction_t		ceilingfunc;
 // Here comes the obnoxious "visplane".
 #define MAXVISPLANES	128
 visplane_t		visplanes[MAXVISPLANES];
+#ifdef __PSP__
+// Without vanilla's limit: a level that needs more than MAXVISPLANES gets
+// them in blocks of PLANE_BLOCK (62 KB) from the zone, where they stay until
+// the level ends. When there are no more, planes go to noplane, which is
+// never drawn, instead of stopping the game.
+#define PLANE_BLOCK     32
+#define MAXPLANES       2048
+#define PLANE_HASH      128
+
+static visplane_t       *planes[MAXPLANES];     // in the order of creation
+static int              planes_used, planes_there;
+static visplane_t       *plane_hash[PLANE_HASH];
+static visplane_t       noplane;
+static boolean          planes_full;
+#else
 visplane_t*		lastvisplane;
+#endif
 visplane_t*		floorplane;
 visplane_t*		ceilingplane;
 
@@ -52,6 +68,15 @@ visplane_t*		ceilingplane;
 #define MAXOPENINGS	MAXRENDERWIDTH*64
 short			openings[MAXOPENINGS];
 short*			lastopening;
+#ifdef __PSP__
+// More of these too: a wall's clip values are together, but the next wall's
+// can be in another block.
+#define OPENING_BLOCKS  32
+static short            *opening_blocks[OPENING_BLOCKS];
+static int              opening_block;          // 0: openings itself
+static short            *openings_end;
+static boolean          openings_full;
+#endif
 
 
 //
@@ -187,7 +212,20 @@ void R_ClearPlanes (void)
 	ceilingclip[i] = -1;
     }
 
+#ifdef __PSP__
+    if (planes_there == 0)
+    {
+	for (i = 0; i < MAXVISPLANES; i++)
+	    planes[i] = &visplanes[i];
+	planes_there = MAXVISPLANES;
+    }
+    planes_used = 0;
+    memset (plane_hash, 0, sizeof(plane_hash));
+    opening_block = 0;
+    openings_end = openings + MAXOPENINGS;
+#else
     lastvisplane = visplanes;
+#endif
     lastopening = openings;
     
     // texture calculation
@@ -211,6 +249,74 @@ void R_ClearPlanes (void)
 
 
 
+#ifdef __PSP__
+void R_PSPResetPlanes (void)
+{
+    planes_there = 0;
+    planes_full = false;
+    memset (opening_blocks, 0, sizeof(opening_blocks));
+    openings_full = false;
+}
+
+static visplane_t *NewPlane (fixed_t height, int picnum, int lightlevel)
+{
+    visplane_t *pl;
+
+    if (planes_used == planes_there)
+    {
+	visplane_t *block = NULL;
+	int i;
+
+	if (!planes_full && planes_there + PLANE_BLOCK <= MAXPLANES)
+	    block = Z_TryMalloc (PLANE_BLOCK * sizeof(*block), PU_LEVEL);
+	if (block == NULL)
+	{
+	    // (Not tried again in this level: it would empty the cache.)
+	    planes_full = true;
+	    return &noplane;
+	}
+	// Zeroed as the static ones: R_DrawPlanes also reads the bottom of the
+	// columns beside a plane.
+	memset (block, 0, PLANE_BLOCK * sizeof(*block));
+	for (i = 0; i < PLANE_BLOCK; i++)
+	    planes[planes_there++] = &block[i];
+    }
+
+    pl = planes[planes_used++];
+    pl->height = height;
+    pl->picnum = picnum;
+    pl->lightlevel = lightlevel;
+    pl->next = NULL;
+    memset (pl->top, 0xff, sizeof(pl->top));
+
+    return pl;
+}
+
+boolean R_ReserveOpenings (int count)
+{
+    if (openings_end - lastopening >= count)
+	return true;
+
+    if (opening_block + 1 >= OPENING_BLOCKS)
+	return false;
+    if (opening_blocks[opening_block + 1] == NULL)
+    {
+	if (!openings_full)
+	    opening_blocks[opening_block + 1] =
+		Z_TryMalloc (MAXOPENINGS * sizeof(short), PU_LEVEL);
+	if (opening_blocks[opening_block + 1] == NULL)
+	{
+	    openings_full = true;
+	    return false;
+	}
+    }
+    lastopening = opening_blocks[++opening_block];
+    openings_end = lastopening + MAXOPENINGS;
+
+    return true;
+}
+#endif
+
 //
 // R_FindPlane
 //
@@ -227,6 +333,33 @@ R_FindPlane
 	height = 0;			// all skys map together
 	lightlevel = 0;
     }
+
+#ifdef __PSP__
+    // Only the first plane of a kind is in the hash table: vanilla's search
+    // never came to those R_CheckPlane splits off it.
+    {
+	visplane_t **link = &plane_hash[(unsigned int) (picnum * 3
+	    + lightlevel + (height >> FRACBITS) * 7) % PLANE_HASH];
+
+	for (check = *link; check != NULL; check = check->next)
+	{
+	    if (height == check->height
+		&& picnum == check->picnum
+		&& lightlevel == check->lightlevel)
+		return check;
+	}
+
+	check = NewPlane (height, picnum, lightlevel);
+	check->minx = RENDERWIDTH;
+	check->maxx = -1;
+	if (check != &noplane)
+	{
+	    check->next = *link;
+	    *link = check;
+	}
+	return check;
+    }
+#else
 	
     for (check=visplanes; check<lastvisplane; check++)
     {
@@ -256,6 +389,7 @@ R_FindPlane
     memset (check->top,0xff,sizeof(check->top));
 		
     return check;
+#endif
 }
 
 
@@ -273,6 +407,11 @@ R_CheckPlane
     int		unionl;
     int		unionh;
     int		x;
+
+#ifdef __PSP__
+    if (pl == &noplane)
+	return pl;
+#endif
 	
     if (start < pl->minx)
     {
@@ -310,6 +449,11 @@ R_CheckPlane
     }
 	
     // make a new visplane
+#ifdef __PSP__
+    pl = NewPlane (pl->height, pl->picnum, pl->lightlevel);
+    pl->minx = start;
+    pl->maxx = stop;
+#else
     lastvisplane->height = pl->height;
     lastvisplane->picnum = pl->picnum;
     lastvisplane->lightlevel = pl->lightlevel;
@@ -322,6 +466,7 @@ R_CheckPlane
     pl->maxx = stop;
 
     memset (pl->top,0xff,sizeof(pl->top));
+#endif
 		
     return pl;
 }
@@ -479,8 +624,11 @@ void R_DrawPlanes (void)
     int			stop;
     int			angle;
     int                 lumpnum;
+#ifdef __PSP__
+    int                 plane;
+#endif
 				
-#ifdef RANGECHECK
+#if defined(RANGECHECK) && !defined(__PSP__)
     if (ds_p - drawsegs > MAXDRAWSEGS)
 	I_Error ("R_DrawPlanes: drawsegs overflow (%td)",
 		 ds_p - drawsegs);
@@ -494,8 +642,14 @@ void R_DrawPlanes (void)
 		 lastopening - openings);
 #endif
 
+#ifdef __PSP__
+    for (plane = 0 ; plane < planes_used ; plane++)
+    {
+	pl = planes[plane];
+#else
     for (pl = visplanes ; pl < lastvisplane ; pl++)
     {
+#endif
 	if (pl->minx > pl->maxx)
 	    continue;
 

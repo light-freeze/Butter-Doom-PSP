@@ -39,7 +39,14 @@ extern boolean		markceiling;
 
 extern boolean		skymap;
 
+#ifdef __PSP__
+extern drawseg_t*	drawsegs;
+extern int		maxdrawsegs;
+boolean R_GrowDrawSegs (void);          // false: no memory left
+void R_PSPResetDrawSegs (void);         // when level memory is freed
+#else
 extern drawseg_t	drawsegs[MAXDRAWSEGS];
+#endif
 extern drawseg_t*	ds_p;
 
 extern lighttable_t**	hscalelight;

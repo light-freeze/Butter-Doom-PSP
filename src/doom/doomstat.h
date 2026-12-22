@@ -185,6 +185,11 @@ extern  boolean	usergame;
 //?
 extern  boolean	demoplayback;
 extern  boolean	demorecording;
+#ifdef __PSP__
+// Vanilla's array overruns are only imitated for demos, which depend on
+// them; when playing they are just bugs that large maps set off.
+#define EMULATE_OVERRUNS        (demoplayback || demorecording)
+#endif
 
 // Round angleturn in ticcmds to the nearest 256.  This is used when
 // recording Vanilla demos in netgames.

@@ -34,6 +34,10 @@
 // State.
 #include "doomstat.h"
 #include "r_state.h"
+#ifdef __PSP__
+#include "w_wad.h"
+#include "z_zone.h"
+#endif
 
 
 //
@@ -119,10 +123,49 @@ void P_InitSwitchList(void)
 
     slindex = 0;
 
+#ifdef __PSP__
+    // A SWITCHES lump, Boom's way to add some, replaces the list: 20 bytes
+    // each, two names of 9 and the episode, up to one with episode 0.
+    if (W_CheckNumForName("SWITCHES") != -1)
+    {
+	int lump = W_GetNumForName("SWITCHES");
+	const byte *p = W_CacheLumpNum(lump, PU_STATIC);
+
+	for (i = 0; (i + 1) * 20 <= W_LumpLength(lump)
+		 && slindex + 2 < MAXSWITCHES * 2; i++, p += 20)
+	{
+	    int from = p[18] | (p[19] << 8);
+	    int off, on;
+
+	    if (from == 0)
+		break;
+	    if (from > episode)
+		continue;
+	    off = R_CheckTextureNumForName((const char *) p);
+	    on = R_CheckTextureNumForName((const char *) p + 9);
+	    if (off != -1 && on != -1)
+	    {
+		switchlist[slindex++] = off;
+		switchlist[slindex++] = on;
+	    }
+	}
+	W_ReleaseLumpNum(lump);
+	numswitches = slindex / 2;
+	switchlist[slindex] = -1;
+	return;
+    }
+#endif
+
     for (i = 0; i < arrlen(alphSwitchList); i++)
     {
 	if (alphSwitchList[i].episode <= episode)
 	{
+#ifdef __PSP__
+	    // A WAD with its own texture list may lack some.
+	    if (R_CheckTextureNumForName(DEH_String(alphSwitchList[i].name1)) == -1
+	     || R_CheckTextureNumForName(DEH_String(alphSwitchList[i].name2)) == -1)
+		continue;
+#endif
 	    switchlist[slindex++] =
                 R_TextureNumForName(DEH_String(alphSwitchList[i].name1));
 	    switchlist[slindex++] =
@@ -173,7 +216,10 @@ P_StartButton
 	}
     }
     
+#ifndef __PSP__
+    // (On PSP the switch then stays as it is.)
     I_Error("P_StartButton: no button slots left!");
+#endif
 }
 
 

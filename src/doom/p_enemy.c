@@ -1819,7 +1819,12 @@ A_CloseShotgun2
 
 
 
+#ifdef __PSP__
+#define MAXBRAINTARGETS 256
+mobj_t*		braintargets[MAXBRAINTARGETS];
+#else
 mobj_t*		braintargets[32];
+#endif
 int		numbraintargets;
 int		braintargeton = 0;
 
@@ -1843,6 +1848,10 @@ void A_BrainAwake (mobj_t* mo)
 
 	if (m->type == MT_BOSSTARGET )
 	{
+#ifdef __PSP__
+	    if (numbraintargets == MAXBRAINTARGETS)
+		break;
+#endif
 	    braintargets[numbraintargets] = m;
 	    numbraintargets++;
 	}
@@ -1925,6 +1934,9 @@ void A_BrainSpit (mobj_t*	mo)
     targ = braintargets[braintargeton];
     if (numbraintargets == 0)
     {
+#ifdef __PSP__
+	return;                 // nowhere to spit at
+#endif
         I_Error("A_BrainSpit: numbraintargets was 0 (vanilla crashes here)");
     }
     braintargeton = (braintargeton+1)%numbraintargets;

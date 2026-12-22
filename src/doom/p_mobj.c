@@ -57,6 +57,14 @@ P_SetMobjState
 {
     state_t*	st;
     int	cycle_counter = 0;
+#ifdef __PSP__
+    // A DeHackEd patch, above all one with actions we don't have, can make
+    // frames without a duration that lead to each other, here or through
+    // their actions. Vanilla hangs or crashes; here the thing gets a tic.
+    static int depth;
+
+    ++depth;
+#endif
 
     do
     {
@@ -64,6 +72,9 @@ P_SetMobjState
 	{
 	    mobj->state = (state_t *) S_NULL;
 	    P_RemoveMobj (mobj);
+#ifdef __PSP__
+	    --depth;
+#endif
 	    return false;
 	}
 
@@ -73,6 +84,14 @@ P_SetMobjState
 	mobj->sprite = st->sprite;
 	mobj->frame = st->frame;
 
+#ifdef __PSP__
+	if (depth > 64 || cycle_counter++ > 10000)
+	{
+	    mobj->tics = 1;
+	    break;
+	}
+#endif
+
 	// Modified handling.
 	// Call action functions when the state is set
 	if (st->action.acp1)		
@@ -80,11 +99,16 @@ P_SetMobjState
 	
 	state = st->nextstate;
 
+#ifndef __PSP__
 	if (cycle_counter++ > MOBJ_CYCLE_LIMIT)
 	{
 	    I_Error("P_SetMobjState: Infinite state cycle detected!");
 	}
+#endif
     } while (!mobj->tics);
+#ifdef __PSP__
+    --depth;
+#endif
 				
     return true;
 }
@@ -818,6 +842,18 @@ void P_SpawnMapThing (mapthing_t* mthing)
 	if (mthing->type == mobjinfo[i].doomednum)
 	    break;
 	
+#ifdef __PSP__
+    if (i==NUMMOBJTYPES)
+    {
+	// Another port's: the map without it.
+	static int unknown;
+
+	if (++unknown <= 10)
+	    fprintf (stderr, "P_SpawnMapThing: Unknown type %i at (%i, %i)\n",
+		     mthing->type, mthing->x, mthing->y);
+	return;
+    }
+#endif
     if (i==NUMMOBJTYPES)
 	I_Error ("P_SpawnMapThing: Unknown type %i at (%i, %i)",
 		 mthing->type,

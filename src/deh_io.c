@@ -326,6 +326,17 @@ void DEH_Warning(deh_context_t *context, const char *msg, ...)
 {
     va_list args;
 
+#ifdef __PSP__
+    // Every line of the log opens and closes its file on the memory stick,
+    // and a patch for another port can give hundreds.
+    static int warnings;
+
+    if (++warnings > 20)
+    {
+        return;
+    }
+#endif
+
     va_start(args, msg);
 
     fprintf(stderr, "%s:%i: warning: ", context->filename, context->linenum);
@@ -347,7 +358,10 @@ void DEH_Error(deh_context_t *context, const char *msg, ...)
 
     va_end(args);
 
+#ifndef __PSP__
+    // (On PSP the rest of the patch still counts: only that line is lost.)
     context->had_error = true;
+#endif
 }
 
 boolean DEH_HadError(deh_context_t *context)

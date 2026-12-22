@@ -62,8 +62,12 @@ void PadRejectArray(byte *array, unsigned int len, int totallines)
 
     if (len > sizeof(rejectpad))
     {
+#ifndef __PSP__
+        // (On PSP not logged: zeros are what it should be padded with, and
+        // many WADs' maps have short ones.)
         fprintf(stderr, "PadRejectArray: REJECT lump too short to pad! (%u > %i)\n",
                         len, (int) sizeof(rejectpad));
+#endif
 
         // Pad remaining space with 0 (or 0xff, if specified on command line).
 

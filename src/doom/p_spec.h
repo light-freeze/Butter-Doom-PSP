@@ -235,10 +235,18 @@ typedef struct
 
 
  // max # of wall switches in a level
+#ifdef __PSP__
+#define MAXSWITCHES		512
+#else
 #define MAXSWITCHES		50
+#endif
 
  // 4 players, 4 buttons each at once, max.
+#ifdef __PSP__
+#define MAXBUTTONS		128
+#else
 #define MAXBUTTONS		16
+#endif
 
  // 1 second, in ticks. 
 #define BUTTONTIME      35             
@@ -300,7 +308,11 @@ typedef struct
 
 #define PLATWAIT		3
 #define PLATSPEED		FRACUNIT
+#ifdef __PSP__
+#define MAXPLATS		1024    // (pointers)
+#else
 #define MAXPLATS		30
+#endif
 
 
 extern plat_t*	activeplats[MAXPLATS];
@@ -512,7 +524,11 @@ typedef struct
 
 #define CEILSPEED		FRACUNIT
 #define CEILWAIT		150
+#ifdef __PSP__
+#define MAXCEILINGS		1024    // (pointers)
+#else
 #define MAXCEILINGS		30
+#endif
 
 extern ceiling_t*	activeceilings[MAXCEILINGS];
 

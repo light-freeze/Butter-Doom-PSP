@@ -9,7 +9,7 @@ Version 1.4.0.
 ## Features
 
 - Various performance improvements that ensure good performance and full sound support even on a PSP 1000 series.
-- Game picker at startup: choose Doom, Doom II, TNT or Plutonia, or any custom WAD. WAD restrictions of Chocolate Doom apply.
+- Game picker at startup: choose Doom, Doom II, TNT or Plutonia, or any custom WAD. Limit-removing WADs work too.
 - Native widescreen: the 3D view fills the whole 480x272 screen (classic 4:3 is a setting).
 - Up to 60 fps with smooth movement (the game logic still runs at Doom's original 35 tics per second).
 - Analog stick movement and turning, with a precision zone for fine aiming and a faster turn at the edge of the stick.
@@ -201,8 +201,13 @@ Games that have a tile on the picker aren't listed.
 - The list's background is the selected WAD's title screen (for a PWAD without one, its game's).
 - Each custom WAD gets its own save folder (`saves/<wad name>/`) and music folder (`music/<wad name>/`).
 
-Only plain WAD files are supported, with what Chocolate Doom itself supports: vanilla-compatible (limit-removing
-or Boom maps will not work), no `.pk3`, and DeHackEd patches inside a WAD are not applied.
+- New sprites and flats in a WAD replace the game's, and a DeHackEd patch is applied, from the WAD itself or from a
+  `.deh` or `.bex` file of the same name beside it (`mywad.wad` and `mywad.deh`).
+
+Vanilla and limit-removing WADs work: vanilla Doom's limits on what a view or a level can hold are gone, and maps with
+extended nodes load. WADs made for Boom, MBF or ZDoom may start, but their special features don't work, and `.pk3`
+files aren't supported. The largest maps may not fit in the memory of a PSP-1000. WADs that come in two parts can't be
+loaded together.
 
 ### Custom tile pictures
 

@@ -197,6 +197,10 @@ boolean P_CrossSubsector (int num)
     for ( ; count ; seg++, count--)
     {
 	line = seg->linedef;
+#ifdef __PSP__
+	if (line == NULL)       // GL nodes: not a wall
+	    continue;
+#endif
 
 	// allready checked other side?
 	if (line->validcount == validcount)
@@ -356,7 +360,12 @@ P_CheckSight
     bitnum = 1 << (pnum&7);
 
     // Check in REJECT table.
+#ifdef __PSP__
+    // (None if it would reject nothing: P_LoadReject.)
+    if (rejectmatrix != NULL && rejectmatrix[bytenum]&bitnum)
+#else
     if (rejectmatrix[bytenum]&bitnum)
+#endif
     {
 	sightcounts[0]++;
 

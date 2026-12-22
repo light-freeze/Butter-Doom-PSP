@@ -173,6 +173,19 @@ typedef PACKED_STRUCT (
 
 // Indicate a leaf.
 #define	NF_SUBSECTOR	0x8000
+#ifdef __PSP__
+// In memory the nodes have 32-bit numbers, for maps with more subsectors.
+#undef NF_SUBSECTOR
+#define NF_SUBSECTOR_VANILLA    0x8000
+#define NF_SUBSECTOR            0x80000000u
+
+// Indexes in map lumps go to 65534; 65535 is none (sidedefs).
+#define NO_INDEX        0xffff
+#define MAPINDEX(x)     ((unsigned short) SHORT(x))
+#else
+#define NO_INDEX        (-1)
+#define MAPINDEX(x)     SHORT(x)
+#endif
 
 typedef PACKED_STRUCT (
 {

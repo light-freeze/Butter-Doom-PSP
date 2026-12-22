@@ -89,6 +89,40 @@ short*		maskedtexturecol;
 
 
 
+#ifdef __PSP__
+//
+// R_DrawMaskedTexture
+// One column of a masked wall. Where several patches overlap, vanilla took
+// the flat pixels of the composite for posts: the "medusa effect", noise
+// that slowed the game down and could run on through memory. Here each of
+// the patches is drawn over the one before.
+//
+static void R_DrawMaskedTexture (int texnum, int texcol)
+{
+    fixed_t top = sprtopscreen, mid = dc_texturemid;
+    column_t *col;
+    int i, originy;
+
+    if (R_ColumnIsPatch (texnum, texcol))
+    {
+	R_DrawMaskedColumn ((column_t *)
+			    ((byte *) R_GetColumn (texnum, texcol) - 3));
+	return;
+    }
+
+    for (i = 0; R_TexturePatch (texnum, i, texcol, &col, &originy); i++)
+    {
+	if (col == NULL)
+	    continue;
+	sprtopscreen = top + originy * spryscale;
+	dc_texturemid = mid - (originy << FRACBITS);
+	R_DrawMaskedColumn (col);
+    }
+    sprtopscreen = top;
+    dc_texturemid = mid;
+}
+#endif
+
 //
 // R_RenderMaskedSegRange
 //
@@ -175,10 +209,14 @@ R_RenderMaskedSegRange
 	    dc_iscale = 0xffffffffu / (unsigned)spryscale;
 	    
 	    // draw the texture
+#ifdef __PSP__
+	    R_DrawMaskedTexture (texnum, maskedtexturecol[dc_x]);
+#else
 	    col = (column_t *)( 
 		(byte *)R_GetColumn(texnum,maskedtexturecol[dc_x]) -3);
 			
 	    R_DrawMaskedColumn (col);
+#endif
 	    maskedtexturecol[dc_x] = SHRT_MAX;
 	}
 	spryscale += rw_scalestep;
@@ -219,6 +257,13 @@ void R_RenderSegLoop (void)
 	// no space above wall?
 	if (yl < ceilingclip[rw_x]+1)
 	    yl = ceilingclip[rw_x]+1;
+#ifdef __PSP__
+	// DoomPSP fix: very close to a tall wall these rows are beyond what
+	// the 16-bit clip values hold, and wrapped ones gave visplanes rows far
+	// outside of the view. Outside is outside: no pixel changes.
+	if (yl > viewheight)
+	    yl = viewheight;
+#endif
 	
 	if (markceiling)
 	{
@@ -236,6 +281,10 @@ void R_RenderSegLoop (void)
 	}
 		
 	yh = bottomfrac>>HEIGHTBITS;
+#ifdef __PSP__
+	if (yh < -1)
+	    yh = -1;
+#endif
 
 	if (yh >= floorclip[rw_x])
 	    yh = floorclip[rw_x]-1;
@@ -258,6 +307,10 @@ void R_RenderSegLoop (void)
 	{
 	    // calculate texture offset
 	    angle = (rw_centerangle + xtoviewangle[rw_x])>>ANGLETOFINESHIFT;
+#ifdef __PSP__
+	    // DoomPSP fix: it can be just past the table's end.
+	    angle &= FINEANGLES/2 - 1;
+#endif
 	    texturecolumn = rw_offset-FixedMul(finetangent[angle],rw_distance);
 	    texturecolumn >>= FRACBITS;
 	    // calculate lighting
@@ -388,8 +441,16 @@ R_StoreWallRange
     int			lightnum;
 
     // don't overflow and crash
+#ifdef __PSP__
+    if (ds_p == &drawsegs[maxdrawsegs] && !R_GrowDrawSegs ())
+	return;
+    // At most a masked texture's columns and both sprite clips.
+    if (!R_ReserveOpenings (3 * (stop - start + 1)))
+	return;
+#else
     if (ds_p == &drawsegs[MAXDRAWSEGS])
 	return;		
+#endif
 		
 #ifdef RANGECHECK
     if (start >=viewwidth || start > stop)

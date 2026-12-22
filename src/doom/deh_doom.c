@@ -27,6 +27,10 @@ const char *deh_signatures[] =
 };
 
 
+#ifdef __PSP__
+extern deh_section_t deh_section_bexptr;
+#endif
+
 //
 // List of section types:
 //
@@ -43,6 +47,9 @@ deh_section_t *deh_section_types[] =
     &deh_section_thing,
     &deh_section_weapon,
     &deh_section_bexstr,
+#ifdef __PSP__
+    &deh_section_bexptr,
+#endif
     NULL
 };
 

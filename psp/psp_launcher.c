@@ -2565,7 +2565,7 @@ const char *PSP_ChooseGame(void)
                     MakeDir(dir);
                 }
                 printf("Launcher: starting %s (-iwad %s%s%s)\n", e->file,
-                       chosen, custom_pwad[0] ? " -file " : "", custom_pwad);
+                       chosen, custom_pwad[0] ? " -merge " : "", custom_pwad);
                 free(list);
                 goto start;
             }

@@ -34,6 +34,15 @@ R_GetColumn
 
 // I/O, setting up the stuff.
 void R_InitData (void);
+#ifdef __PSP__
+// Whether R_GetColumn gives a column of a patch, with its posts, and not
+// pixels of the composite texture.
+boolean R_ColumnIsPatch (int tex, int col);
+// The texture's patch i: its posts at column col of the texture, or NULL if
+// it doesn't reach there. False if there are no more patches.
+boolean R_TexturePatch (int tex, int i, int col, column_t **posts,
+                        int *originy);
+#endif
 void R_PrecacheLevel (void);
 
 

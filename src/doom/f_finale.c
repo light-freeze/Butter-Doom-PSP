@@ -553,6 +553,11 @@ void F_CastDrawer (void)
     
     // draw the current frame in the middle of the screen
     sprdef = &sprites[caststate->sprite];
+#ifdef __PSP__
+    if ((unsigned int) caststate->sprite >= (unsigned int) numsprites
+     || (caststate->frame & FF_FRAMEMASK) >= sprdef->numframes)
+	return;                 // a DeHackEd patch's frame without a picture
+#endif
     sprframe = &sprdef->spriteframes[ caststate->frame & FF_FRAMEMASK];
     lump = sprframe->lump[0];
     flip = (boolean)sprframe->flip[0];

@@ -142,6 +142,10 @@ int             show_endoom = 1;
 int             show_diskicon = 1;
 
 
+#ifdef __PSP__
+void DEH_CheckNumbers(void);            // deh_bexptr.c
+#endif
+
 void D_ConnectNetGame(void);
 void D_CheckNetGame(void);
 
@@ -1886,6 +1890,10 @@ void D_DoomMain (void)
 #endif
 
     // Check for -file in shareware
+#ifdef __PSP__
+    DEH_CheckNumbers();
+#endif
+
     if (modifiedgame && (gamevariant != freedoom))
     {
 	// These are the lumps that will be checked in IWAD,
@@ -2079,6 +2087,9 @@ void D_DoomMain (void)
 
     DEH_printf("R_Init: Init DOOM refresh daemon - ");
     R_Init ();
+#ifdef __PSP__
+    Z_Rewind ();        // the sounds, fonts and status bar come now
+#endif
 
     DEH_printf("\nP_Init: Init Playloop state.\n");
     P_Init ();

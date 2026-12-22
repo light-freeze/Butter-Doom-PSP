@@ -65,7 +65,9 @@ int main(int argc, char **argv)
 
 #ifdef __PSP__
     // The game picker: its choice becomes "-iwad <file>", plus
-    // "-file <pwad>" for a PWAD from its custom WAD list.
+    // "-merge <pwad> -dehlump" for a PWAD from its custom WAD list, and
+    // "-deh <patch>" if there is a <pwad name>.deh or .bex beside it.
+    // -merge is -file for WADs without sprites and flats of their own.
     if (!M_ParmExists("-iwad"))
     {
         const char *iwad = PSP_ChooseGame();
@@ -74,14 +76,31 @@ int main(int argc, char **argv)
         {
             const char *pwad = PSP_ChosenPwad();
 
-            myargv = realloc(myargv, (myargc + 4) * sizeof(char *));
+            myargv = realloc(myargv, (myargc + 7) * sizeof(char *));
             assert(myargv != NULL);
             myargv[myargc++] = M_StringDuplicate("-iwad");
             myargv[myargc++] = M_StringDuplicate(iwad);
             if (pwad != NULL)
             {
-                myargv[myargc++] = M_StringDuplicate("-file");
+                static const char *const exts[] = { ".deh", ".bex" };
+
+                myargv[myargc++] = M_StringDuplicate("-merge");
                 myargv[myargc++] = M_StringDuplicate(pwad);
+                myargv[myargc++] = M_StringDuplicate("-dehlump");
+                for (int i = 0; i < arrlen(exts); ++i)
+                {
+                    char *patch = M_StringDuplicate(pwad);
+
+                    // (The list only has names that end in .wad.)
+                    memcpy(patch + strlen(patch) - 4, exts[i], 4);
+                    if (M_FileExists(patch))
+                    {
+                        myargv[myargc++] = M_StringDuplicate("-deh");
+                        myargv[myargc++] = patch;
+                        break;
+                    }
+                    free(patch);
+                }
             }
         }
     }

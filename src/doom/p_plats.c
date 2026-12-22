@@ -293,7 +293,10 @@ void P_AddActivePlat(plat_t* plat)
 	    activeplats[i] = plat;
 	    return;
 	}
+#ifndef __PSP__
+    // (On PSP it then only can't be stopped by a switch.)
     I_Error ("P_AddActivePlat: no more plats!");
+#endif
 }
 
 void P_RemoveActivePlat(plat_t* plat)
@@ -308,5 +311,10 @@ void P_RemoveActivePlat(plat_t* plat)
 	    
 	    return;
 	}
+#ifdef __PSP__
+    plat->sector->specialdata = NULL;
+    P_RemoveThinker(&plat->thinker);
+#else
     I_Error ("P_RemoveActivePlat: can't find plat!");
+#endif
 }

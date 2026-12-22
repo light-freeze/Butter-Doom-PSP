@@ -195,7 +195,11 @@ typedef struct line_s
 
     // Visual appearance: SideDefs.
     //  sidenum[1] will be -1 if one sided
+#ifdef __PSP__
+    unsigned short	sidenum[2];     // NO_INDEX if one sided
+#else
     short	sidenum[2];			
+#endif
 
     // Neat. Another bounding box, for the extent
     //  of the LineDef.
@@ -229,8 +233,13 @@ typedef struct line_s
 typedef struct subsector_s
 {
     sector_t*	sector;
+#ifdef __PSP__
+    int		numlines;
+    int		firstline;
+#else
     short	numlines;
     short	firstline;
+#endif
     
 } subsector_t;
 
@@ -276,7 +285,11 @@ typedef struct
     fixed_t	bbox[2][4];
 
     // If NF_SUBSECTOR its a subsector.
+#ifdef __PSP__
+    int		children[2];
+#else
     unsigned short children[2];
+#endif
     
 } node_t;
 
@@ -433,7 +446,7 @@ typedef unsigned short visplane_row_t;
 //
 // Now what is a visplane, anyway?
 // 
-typedef struct
+typedef struct visplane_s
 {
   fixed_t		height;
   int			picnum;
@@ -467,6 +480,8 @@ typedef struct
 #ifdef __PSP__
   visplane_row_t	bottom[MAXRENDERWIDTH];
   visplane_row_t	pad4;
+
+  struct visplane_s*	next;           // R_FindPlane's hash chain
 #else
   byte		bottom[MAXRENDERWIDTH];
   byte		pad4;

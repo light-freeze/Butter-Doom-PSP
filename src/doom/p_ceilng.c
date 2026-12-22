@@ -243,6 +243,10 @@ void P_AddActiveCeiling(ceiling_t* c)
     
     for (i = 0; i < MAXCEILINGS;i++)
     {
+#ifdef __PSP__
+	if (i == 30 && EMULATE_OVERRUNS)
+	    return;             // vanilla's limit
+#endif
 	if (activeceilings[i] == NULL)
 	{
 	    activeceilings[i] = c;
@@ -267,9 +271,20 @@ void P_RemoveActiveCeiling(ceiling_t* c)
 	    activeceilings[i]->sector->specialdata = NULL;
 	    P_RemoveThinker (&activeceilings[i]->thinker);
 	    activeceilings[i] = NULL;
+#ifdef __PSP__
+	    return;
+#endif
 	    break;
 	}
     }
+#ifdef __PSP__
+    // One that didn't fit in the list: in vanilla it never went away.
+    if (!EMULATE_OVERRUNS)
+    {
+	c->sector->specialdata = NULL;
+	P_RemoveThinker (&c->thinker);
+    }
+#endif
 }
 
 

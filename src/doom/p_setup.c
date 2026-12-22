@@ -41,6 +41,7 @@
 #include "s_sound.h"
 
 #include "doomstat.h"
+#include "p_extnodes.h"
 
 
 void	P_SpawnMapThing (mapthing_t*	mthing);
@@ -83,9 +84,9 @@ static int      totallines;
 // Blockmap size.
 int		bmapwidth;
 int		bmapheight;	// size in mapblocks
-short*		blockmap;	// int for larger maps
+blockmap_t*	blockmap;	// int for larger maps
 // offsets in blockmap are from here
-short*		blockmaplump;		
+blockmap_t*	blockmaplump;		
 // origin of block map
 fixed_t		bmaporgx;
 fixed_t		bmaporgy;
@@ -192,12 +193,20 @@ void P_LoadSegs (int lump)
     li = segs;
     for (i=0 ; i<numsegs ; i++, li++, ml++)
     {
-	li->v1 = &vertexes[SHORT(ml->v1)];
-	li->v2 = &vertexes[SHORT(ml->v2)];
+	li->v1 = &vertexes[MAPINDEX(ml->v1)];
+	li->v2 = &vertexes[MAPINDEX(ml->v2)];
 
 	li->angle = (SHORT(ml->angle))<<FRACBITS;
 	li->offset = (SHORT(ml->offset))<<FRACBITS;
-	linedef = SHORT(ml->linedef);
+	linedef = MAPINDEX(ml->linedef);
+#ifdef __PSP__
+	if (linedef >= numlines)
+	{
+	    I_Error("P_LoadSegs: seg %d references a non-existent linedef %d",
+		    i, linedef);
+	}
+	ml->side = ml->side != 0;
+#endif
 	ldef = &lines[linedef];
 	li->linedef = ldef;
 	side = SHORT(ml->side);
@@ -261,8 +270,8 @@ void P_LoadSubsectors (int lump)
     
     for (i=0 ; i<numsubsectors ; i++, ss++, ms++)
     {
-	ss->numlines = SHORT(ms->numsegs);
-	ss->firstline = SHORT(ms->firstseg);
+	ss->numlines = MAPINDEX(ms->numsegs);
+	ss->firstline = MAPINDEX(ms->firstseg);
     }
 	
     W_ReleaseLumpNum(lump);
@@ -330,7 +339,20 @@ void P_LoadNodes (int lump)
 	no->dy = SHORT(mn->dy)<<FRACBITS;
 	for (j=0 ; j<2 ; j++)
 	{
+#ifdef __PSP__
+	    no->children[j] = MAPINDEX(mn->children[j]);
+	    if (no->children[j] == NO_INDEX)
+		no->children[j] = -1;
+	    else if (no->children[j] & NF_SUBSECTOR_VANILLA)
+	    {
+		no->children[j] &= ~NF_SUBSECTOR_VANILLA;
+		if (no->children[j] >= numsubsectors)
+		    no->children[j] = 0;
+		no->children[j] |= NF_SUBSECTOR;
+	    }
+#else
 	    no->children[j] = SHORT(mn->children[j]);
+#endif
 	    for (k=0 ; k<4 ; k++)
 		no->bbox[j][k] = SHORT(mn->bbox[j][k])<<FRACBITS;
 	}
@@ -463,8 +485,8 @@ void P_LoadLineDefs (int lump)
 	ld->flags = SHORT(mld->flags);
 	ld->special = SHORT(mld->special);
 	ld->tag = SHORT(mld->tag);
-	v1 = ld->v1 = &vertexes[SHORT(mld->v1)];
-	v2 = ld->v2 = &vertexes[SHORT(mld->v2)];
+	v1 = ld->v1 = &vertexes[MAPINDEX(mld->v1)];
+	v2 = ld->v2 = &vertexes[MAPINDEX(mld->v2)];
 	ld->dx = v2->x - v1->x;
 	ld->dy = v2->y - v1->y;
 	
@@ -505,12 +527,20 @@ void P_LoadLineDefs (int lump)
 	ld->sidenum[0] = SHORT(mld->sidenum[0]);
 	ld->sidenum[1] = SHORT(mld->sidenum[1]);
 
-	if (ld->sidenum[0] != -1)
+#ifdef __PSP__
+	// A line without a front, or with sides that don't exist.
+	if (ld->sidenum[0] >= numsides)
+	    ld->sidenum[0] = 0;
+	if (ld->sidenum[1] >= numsides)
+	    ld->sidenum[1] = NO_INDEX;
+#endif
+
+	if (ld->sidenum[0] != NO_INDEX)
 	    ld->frontsector = sides[ld->sidenum[0]].sector;
 	else
 	    ld->frontsector = 0;
 
-	if (ld->sidenum[1] != -1)
+	if (ld->sidenum[1] != NO_INDEX)
 	    ld->backsector = sides[ld->sidenum[1]].sector;
 	else
 	    ld->backsector = 0;
@@ -544,7 +574,11 @@ void P_LoadSideDefs (int lump)
 	sd->toptexture = R_TextureNumForName(msd->toptexture);
 	sd->bottomtexture = R_TextureNumForName(msd->bottomtexture);
 	sd->midtexture = R_TextureNumForName(msd->midtexture);
-	sd->sector = &sectors[SHORT(msd->sector)];
+	sd->sector = &sectors[MAPINDEX(msd->sector)];
+#ifdef __PSP__
+	if (MAPINDEX(msd->sector) >= numsectors)
+	    sd->sector = &sectors[0];
+#endif
     }
 
     W_ReleaseLumpNum(lump);
@@ -559,6 +593,56 @@ void P_LoadBlockMap (int lump)
     int i;
     int count;
     int lumplen;
+#ifdef __PSP__
+    short *wadlump;
+
+    lumplen = W_LumpLength(lump);
+    count = lumplen / 2;
+    blockmap = NULL;            // P_SetupLevel makes one from the lines
+
+    // Offsets are 16 bits: they only reach that far.
+    if (count < 4 || count > 0x10000)
+	return;
+
+    wadlump = Z_Malloc(lumplen, PU_STATIC, NULL);
+    W_ReadLump(lump, wadlump);
+    blockmaplump = Z_Malloc(count * sizeof(*blockmaplump), PU_LEVEL, NULL);
+    for (i = 0; i < count; i++)
+    {
+	unsigned short n = MAPINDEX(wadlump[i]);
+
+	blockmaplump[i] = i < 2 ? (short) n : i < 4 || n != 0xffff ? n : -1;
+    }
+    Z_Free(wadlump);
+
+    bmaporgx = blockmaplump[0]<<FRACBITS;
+    bmaporgy = blockmaplump[1]<<FRACBITS;
+    bmapwidth = blockmaplump[2];
+    bmapheight = blockmaplump[3];
+
+    // Every list has to be in the lump, and end there.
+    if (bmapwidth > 1024 || bmapheight > 1024
+     || bmapwidth * bmapheight > count - 5 || blockmaplump[count - 1] != -1)
+    {
+	for (i = count - 1; i >= 4 && blockmaplump[i] != -1; i--);
+	if (i < 4 || bmapwidth > 1024 || bmapheight > 1024
+	 || bmapwidth * bmapheight > count - 5)
+	{
+	    Z_Free(blockmaplump);
+	    return;
+	}
+	count = i + 1;
+    }
+    for (i = 0; i < bmapwidth * bmapheight; i++)
+    {
+	if (blockmaplump[4 + i] < 0 || blockmaplump[4 + i] >= count)
+	{
+	    Z_Free(blockmaplump);
+	    return;
+	}
+    }
+    blockmap = blockmaplump + 4;
+#else
 
     lumplen = W_LumpLength(lump);
     count = lumplen / 2;
@@ -580,6 +664,7 @@ void P_LoadBlockMap (int lump)
     bmaporgy = blockmaplump[1]<<FRACBITS;
     bmapwidth = blockmaplump[2];
     bmapheight = blockmaplump[3];
+#endif
 	
     // Clear out mobj chains
 
@@ -612,6 +697,16 @@ void P_GroupLines (void)
     for (i=0 ; i<numsubsectors ; i++, ss++)
     {
 	seg = &segs[ss->firstline];
+#ifdef __PSP__
+	// GL nodes: the first one that is a wall.
+	for (j=1 ; j<ss->numlines && seg->sidedef == NULL ; j++)
+	    seg++;
+	if (seg->sidedef == NULL)
+	{
+	    ss->sector = sectors;
+	    continue;
+	}
+#endif
 	ss->sector = seg->sidedef->sector;
     }
 
@@ -724,6 +819,16 @@ static void P_LoadReject(int lumpnum)
 
     lumplen = W_LumpLength(lumpnum);
 
+#ifdef __PSP__
+    // A table without a single rejection, as many node builders make, is
+    // left out: with 5000 sectors it would take 3 MB.
+    if (minlength >= 4096 && !P_RejectUsed(lumpnum))
+    {
+        rejectmatrix = NULL;
+        return;
+    }
+#endif
+
     if (lumplen >= minlength)
     {
         rejectmatrix = W_CacheLumpNum(lumpnum, PU_LEVEL);
@@ -767,9 +872,20 @@ P_SetupLevel
     players[consoleplayer].viewz = 1; 
 
     // Make sure all sounds are stopped before Z_FreeTags.
+    // (On PSP after it: S_Start loads the level's song, which is to be below
+    // the level. It doesn't look at what the sounds came from.)
+#ifndef __PSP__
     S_Start ();			
+#endif
 
     Z_FreeTags (PU_LEVEL, PU_PURGELEVEL-1);
+#ifdef __PSP__
+    Z_Rewind ();
+    S_Start ();
+    R_PSPResetPlanes ();
+    R_PSPResetDrawSegs ();
+    R_PSPResetVisSprites ();
+#endif
 
     // UNUSED W_Profile ();
     P_InitThinkers ();
@@ -799,6 +915,15 @@ P_SetupLevel
     maplumpinfo = lumpinfo[lumpnum];
 
     leveltime = 0;
+
+#ifdef __PSP__
+    if (lumpnum + ML_BLOCKMAP + 1 < numlumps
+     && !strncasecmp(lumpinfo[lumpnum + ML_BLOCKMAP + 1]->name, "BEHAVIOR", 8))
+    {
+	I_Error("%s is made for Hexen or ZDoom: its map format isn't Doom's",
+		lumpname);
+    }
+#endif
 	
     // note: most of this ordering is important	
     P_LoadBlockMap (lumpnum+ML_BLOCKMAP);
@@ -807,9 +932,23 @@ P_SetupLevel
     P_LoadSideDefs (lumpnum+ML_SIDEDEFS);
 
     P_LoadLineDefs (lumpnum+ML_LINEDEFS);
+#ifdef __PSP__
+    if (blockmap == NULL)
+    {
+	P_CreateBlockMap ();
+	i = sizeof(*blocklinks) * bmapwidth * bmapheight;
+	blocklinks = Z_Malloc(i, PU_LEVEL, 0);
+	memset(blocklinks, 0, i);
+    }
+    if (!P_LoadExtendedNodes (lumpnum))
+    {
+#endif
     P_LoadSubsectors (lumpnum+ML_SSECTORS);
     P_LoadNodes (lumpnum+ML_NODES);
     P_LoadSegs (lumpnum+ML_SEGS);
+#ifdef __PSP__
+    }
+#endif
 
     P_GroupLines ();
     P_LoadReject (lumpnum+ML_REJECT);

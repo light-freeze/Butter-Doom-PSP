@@ -200,6 +200,10 @@ boolean DEH_ParseAssignment(char *line, char **variable_name, char **value)
     return true;
 }
 
+#ifdef __PSP__
+static char *deh_first_line;
+#endif
+
 static boolean CheckSignatures(deh_context_t *context)
 {
     size_t i;
@@ -224,6 +228,11 @@ static boolean CheckSignatures(deh_context_t *context)
         }
     }
 
+#ifdef __PSP__
+    // BEX files need no header: this line already belongs to the patch.
+    deh_first_line = line;
+    return true;
+#endif
     return false;
 }
 
@@ -285,6 +294,15 @@ static void DEH_ParseContext(deh_context_t *context)
     void *tag = NULL;
     boolean extended;
     char *line;
+#ifdef __PSP__
+    boolean skipping = false;       // in a section we don't know
+
+    deh_first_line = NULL;
+    // The restrictions of DOS dehacked have no use here.
+    deh_allow_long_strings = true;
+    deh_allow_long_cheats = true;
+    deh_allow_extended_strings = true;
+#endif
 
     // Read the header and check it matches the signature
 
@@ -301,6 +319,14 @@ static void DEH_ParseContext(deh_context_t *context)
         // for the BEX [STRINGS] section.
         extended = current_section != NULL
                 && !strcasecmp(current_section->name, "[STRINGS]");
+#ifdef __PSP__
+        if (deh_first_line != NULL)
+        {
+            line = deh_first_line;
+            deh_first_line = NULL;
+        }
+        else
+#endif
         line = DEH_ReadLine(context, extended);
 
         // end of file?
@@ -320,6 +346,16 @@ static void DEH_ParseContext(deh_context_t *context)
             DEH_ParseComment(line);
             continue;
         }
+
+#ifdef __PSP__
+        // The lines of a BEX section for other ports ([CODEPTR], [PARS]...)
+        // can look like the start of a normal one ("FRAME 1 = Look").
+        if (skipping && line[0] != '[' && !IsWhitespace(line))
+        {
+            continue;
+        }
+        skipping = false;
+#endif
 
         if (IsWhitespace(line))
         {
@@ -360,6 +396,9 @@ static void DEH_ParseContext(deh_context_t *context)
                 else
                 {
                     //printf("unknown section name %s\n", section_name);
+#ifdef __PSP__
+                    skipping = line[0] == '[';
+#endif
                 }
             }
         }

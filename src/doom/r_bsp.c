@@ -24,6 +24,9 @@
 #include "m_bbox.h"
 
 #include "i_system.h"
+#ifdef __PSP__
+#include "z_zone.h"
+#endif
 
 #include "r_main.h"
 #include "r_plane.h"
@@ -43,7 +46,17 @@ line_t*		linedef;
 sector_t*	frontsector;
 sector_t*	backsector;
 
+#ifdef __PSP__
+// Vanilla's number to start with, more from the zone in levels that need it
+// (vanilla left out the walls past its limit).
+#define MOSTDRAWSEGS    8192
+static drawseg_t	first_drawsegs[MAXDRAWSEGS];
+drawseg_t*	drawsegs = first_drawsegs;
+int		maxdrawsegs = MAXDRAWSEGS;
+static boolean	drawsegs_full;
+#else
 drawseg_t	drawsegs[MAXDRAWSEGS];
+#endif
 drawseg_t*	ds_p;
 
 
@@ -62,6 +75,35 @@ void R_ClearDrawSegs (void)
 {
     ds_p = drawsegs;
 }
+
+#ifdef __PSP__
+void R_PSPResetDrawSegs (void)
+{
+    drawsegs = first_drawsegs;
+    maxdrawsegs = MAXDRAWSEGS;
+    drawsegs_full = false;
+}
+
+boolean R_GrowDrawSegs (void)
+{
+    drawseg_t *more = NULL;
+
+    if (!drawsegs_full && maxdrawsegs < MOSTDRAWSEGS)
+	more = Z_TryMalloc (maxdrawsegs * 2 * sizeof(*more), PU_LEVEL);
+    if (more == NULL)
+    {
+	drawsegs_full = true;
+	return false;
+    }
+    memcpy (more, drawsegs, maxdrawsegs * sizeof(*more));
+    if (drawsegs != first_drawsegs)
+	Z_Free (drawsegs);
+    ds_p = more + (ds_p - drawsegs);
+    drawsegs = more;
+    maxdrawsegs *= 2;
+    return true;
+}
+#endif
 
 
 
@@ -535,12 +577,21 @@ void R_Subsector (int num)
 
     while (count--)
     {
+#ifdef __PSP__
+	// GL nodes: the sides of a subsector that aren't walls.
+	if (line->linedef != NULL)
+#endif
 	R_AddLine (line);
 	line++;
     }
 
     // check for solidsegs overflow - extremely unsatisfactory!
+#ifdef __PSP__
+    // (MAXSEGS is as many as the width of the screen allows.)
+    if(newend > &solidsegs[MAXSEGS])
+#else
     if(newend > &solidsegs[32])
+#endif
         I_Error("R_Subsector: solidsegs overflow (vanilla may crash here)\n");
 }
 

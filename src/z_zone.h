@@ -52,6 +52,14 @@ enum
 
 void	Z_Init (void);
 void*	Z_Malloc (int size, int tag, void *ptr);
+#ifdef __PSP__
+// As Z_Malloc without an owner, but NULL if there is no room.
+void*   Z_TryMalloc (int size, int tag);
+// The next blocks go to the start of the zone again if there is room. What
+// stays for long is loaded after this, so that it doesn't end up in the
+// middle and split the memory that large levels need in one piece.
+void    Z_Rewind (void);
+#endif
 void    Z_Free (void *ptr);
 void    Z_FreeTags (int lowtag, int hightag);
 void    Z_DumpHeap (int lowtag, int hightag);

@@ -179,6 +179,7 @@ wad_file_t *W_AddFile (const char *filename)
 
 	header.numlumps = LONG(header.numlumps);
 
+#ifndef __PSP__
          // Vanilla Doom doesn't like WADs with more than 4046 lumps
          // https://www.doomworld.com/vb/post/1010985
          if (!strncmp(header.identification,"PWAD",4) && header.numlumps > 4046)
@@ -187,6 +188,7 @@ wad_file_t *W_AddFile (const char *filename)
                  I_Error ("Error: Vanilla limit for lumps in a WAD is 4046, "
                           "PWAD %s has %d", filename, header.numlumps);
          }
+#endif
 
 	header.infotableofs = LONG(header.infotableofs);
 	length = header.numlumps*sizeof(filelump_t);

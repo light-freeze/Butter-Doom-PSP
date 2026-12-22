@@ -148,7 +148,13 @@ int*			texturewidthmask;
 fixed_t*		textureheight;		
 int*			texturecompositesize;
 short**			texturecolumnlump;
-unsigned short**	texturecolumnofs;
+#ifdef __PSP__
+// Not 16 bits: composites and patches can be larger than 64 KB.
+typedef unsigned int colofs_t;
+#else
+typedef unsigned short colofs_t;
+#endif
+colofs_t**		texturecolumnofs;
 byte**			texturecomposite;
 
 // for global animation
@@ -235,13 +241,17 @@ void R_GenerateComposite (int texnum)
     int			i;
     column_t*		patchcol;
     short*		collump;
-    unsigned short*	colofs;
+    colofs_t*		colofs;
 	
     texture = textures[texnum];
 
     block = Z_Malloc (texturecompositesize[texnum],
 		      PU_STATIC, 
 		      &texturecomposite[texnum]);	
+#ifdef __PSP__
+    // Where no patch reaches: black, not what was in memory.
+    memset (block, 0, texturecompositesize[texnum]);
+#endif
 
     collump = texturecolumnlump[texnum];
     colofs = texturecolumnofs[texnum];
@@ -251,6 +261,10 @@ void R_GenerateComposite (int texnum)
 	 i<texture->patchcount;
 	 i++, patch++)
     {
+#ifdef __PSP__
+	if (patch->patch < 0)
+	    continue;
+#endif
 	realpatch = W_CacheLumpNum (patch->patch, PU_CACHE);
 	x1 = patch->originx;
 	x2 = x1 + SHORT(realpatch->width);
@@ -300,7 +314,7 @@ void R_GenerateLookup (int texnum)
     int			x2;
     int			i;
     short*		collump;
-    unsigned short*	colofs;
+    colofs_t*		colofs;
 	
     texture = textures[texnum];
 
@@ -322,6 +336,10 @@ void R_GenerateLookup (int texnum)
 	 i<texture->patchcount;
 	 i++, patch++)
     {
+#ifdef __PSP__
+	if (patch->patch < 0)
+	    continue;
+#endif
 	realpatch = W_CacheLumpNum (patch->patch, PU_CACHE);
 	x1 = patch->originx;
 	x2 = x1 + SHORT(realpatch->width);
@@ -343,6 +361,17 @@ void R_GenerateLookup (int texnum)
 	
     for (x=0 ; x<texture->width ; x++)
     {
+#ifdef __PSP__
+	// (Vanilla left the rest of the texture's columns undefined after one
+	// without a patch. Here they are part of the composite.)
+	if (patchcount[x] != 1)
+	{
+	    collump[x] = -1;
+	    colofs[x] = texturecompositesize[texnum];
+	    texturecompositesize[texnum] += texture->height;
+	}
+	continue;
+#endif
 	if (!patchcount[x])
 	{
 	    printf ("R_GenerateLookup: column without a patch (%s)\n",
@@ -397,6 +426,36 @@ R_GetColumn
     return texturecomposite[tex] + ofs;
 }
 
+
+#ifdef __PSP__
+boolean R_ColumnIsPatch (int tex, int col)
+{
+    return texturecolumnlump[tex][col & texturewidthmask[tex]] > 0;
+}
+
+boolean R_TexturePatch (int tex, int i, int col, column_t **posts,
+			int *originy)
+{
+    texture_t *texture = textures[tex];
+    texpatch_t *patch = &texture->patches[i];
+    patch_t *realpatch;
+
+    if (i >= texture->patchcount)
+	return false;
+
+    *posts = NULL;
+    if (patch->patch >= 0)
+    {
+	realpatch = W_CacheLumpNum (patch->patch, PU_CACHE);
+	col = (col & texturewidthmask[tex]) - patch->originx;
+	if (col >= 0 && col < SHORT(realpatch->width))
+	    *posts = (column_t *) ((byte *) realpatch
+				   + LONG(realpatch->columnofs[col]));
+	*originy = patch->originy;
+    }
+    return true;
+}
+#endif
 
 static void GenerateTextureHashTable(void)
 {
@@ -582,6 +641,15 @@ void R_InitTextures (void)
 	    patch->patch = patchlookup[SHORT(mpatch->patch)];
 	    if (patch->patch == -1)
 	    {
+#ifdef __PSP__
+		// The texture without it, as the maps may not even use it.
+		static int missing;
+
+		if (++missing <= 10)
+		    fprintf (stderr, "R_InitTextures: Missing patch in "
+			     "texture %.8s\n", texture->name);
+		continue;
+#endif
 		I_Error ("R_InitTextures: Missing patch in texture %s",
 			 texture->name);
 	    }
@@ -715,11 +783,34 @@ int R_FlatNumForName(const char *name)
     char	namet[9];
 
     i = W_CheckNumForName (name);
+#ifdef __PSP__
+    // Another lump of the same name, such as a patch, may come later.
+    if (i != -1 && (i < firstflat || i > lastflat))
+    {
+	for (i = lastflat; i >= firstflat; i--)
+	{
+	    if (!strncasecmp (lumpinfo[i]->name, name, 8))
+		break;
+	}
+	if (i < firstflat)
+	    i = -1;
+    }
+#endif
 
     if (i == -1)
     {
 	namet[8] = 0;
 	memcpy (namet, name,8);
+#ifdef __PSP__
+	// As sky, like Crispy Doom: there is no "no flat".
+	{
+	    static int missing;
+
+	    if (++missing <= 10)
+		fprintf (stderr, "R_FlatNumForName: %s not found\n", namet);
+	}
+	return skyflatnum;
+#endif
 	I_Error ("R_FlatNumForName: %s not found",namet);
     }
     return i - firstflat;
@@ -772,6 +863,14 @@ int R_TextureNumForName(const char *name)
 
     if (i==-1)
     {
+#ifdef __PSP__
+	// None: some WADs name colormaps or nothing at all here.
+	static int missing;
+
+	if (++missing <= 10)
+	    fprintf (stderr, "R_TextureNumForName: %.8s not found\n", name);
+	return 0;
+#endif
 	I_Error ("R_TextureNumForName: %s not found",
 		 name);
     }
@@ -861,6 +960,10 @@ void R_PrecacheLevel (void)
 	for (j=0 ; j<texture->patchcount ; j++)
 	{
 	    lump = texture->patches[j].patch;
+#ifdef __PSP__
+	    if (lump < 0)
+		continue;
+#endif
 	    texturememory += lumpinfo[lump]->size;
 	    W_CacheLumpNum(lump , PU_CACHE);
 	}
@@ -874,6 +977,12 @@ void R_PrecacheLevel (void)
 	
     for (th = thinkercap.next ; th != &thinkercap ; th=th->next)
     {
+#ifdef __PSP__
+	// (A DeHackEd patch for another port can give things sprites we lack.)
+	if (th->function.acp1 == (actionf_p1)P_MobjThinker
+	 && (unsigned int) ((mobj_t *)th)->sprite >= (unsigned int) numsprites)
+	    continue;
+#endif
 	if (th->function.acp1 == (actionf_p1)P_MobjThinker)
 	    spritepresent[((mobj_t *)th)->sprite] = 1;
     }

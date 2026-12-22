@@ -254,13 +254,21 @@ boolean PIT_CheckLine (line_t* ld)
 	tmdropoffz = lowfloor;
 		
     // if contacted a special line, add it to the list
+#ifdef __PSP__
+    if (ld->special && numspechit < MAXSPECIALCROSS)
+#else
     if (ld->special)
+#endif
     {
         spechit[numspechit] = ld;
 	numspechit++;
 
         // fraggle: spechits overrun emulation code from prboom-plus
+#ifdef __PSP__
+        if (EMULATE_OVERRUNS && numspechit > MAXSPECIALCROSS_ORIGINAL)
+#else
         if (numspechit > MAXSPECIALCROSS_ORIGINAL)
+#endif
         {
             SpechitOverrun(ld);
         }

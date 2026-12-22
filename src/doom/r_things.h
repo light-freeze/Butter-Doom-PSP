@@ -24,7 +24,11 @@
 
 #define MAXVISSPRITES  	128
 
+#ifdef __PSP__
+void R_PSPResetVisSprites (void);       // when level memory is freed
+#else
 extern vissprite_t	vissprites[MAXVISSPRITES];
+#endif
 extern vissprite_t*	vissprite_p;
 extern vissprite_t	vsprsortedhead;
 

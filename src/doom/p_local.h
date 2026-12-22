@@ -154,7 +154,9 @@ typedef struct
 #define MAXINTERCEPTS_ORIGINAL 128
 #define MAXINTERCEPTS          (MAXINTERCEPTS_ORIGINAL + 61)
 
+#ifndef __PSP__
 extern intercept_t	intercepts[MAXINTERCEPTS];
+#endif
 extern intercept_t*	intercept_p;
 
 typedef boolean (*traverser_t) (intercept_t *in);
@@ -217,7 +219,11 @@ extern	line_t*		ceilingline;
 // We keep the original limit, to detect what variables in memory were
 // overwritten (see SpechitOverrun())
 
+#ifdef __PSP__
+#define MAXSPECIALCROSS 		256
+#else
 #define MAXSPECIALCROSS 		20
+#endif
 #define MAXSPECIALCROSS_ORIGINAL	8
 
 extern	line_t*	spechit[MAXSPECIALCROSS];
@@ -268,8 +274,13 @@ P_RadiusAttack
 // P_SETUP
 //
 extern byte*		rejectmatrix;	// for fast sight rejection
-extern short*		blockmaplump;	// offsets in blockmap are from here
-extern short*		blockmap;
+#ifdef __PSP__
+typedef int blockmap_t;                 // for blockmaps over 64 KB
+#else
+typedef short blockmap_t;
+#endif
+extern blockmap_t*	blockmaplump;	// offsets in blockmap are from here
+extern blockmap_t*	blockmap;
 extern int		bmapwidth;
 extern int		bmapheight;	// in mapblocks
 extern fixed_t		bmaporgx;

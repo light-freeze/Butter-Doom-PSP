@@ -41,6 +41,12 @@ extern fixed_t		yslope[MAXRENDERHEIGHT];
 extern fixed_t		distscale[MAXRENDERWIDTH];
 
 void R_InitPlanes (void);
+#ifdef __PSP__
+// Room for count more clip values; false if there is no memory left.
+boolean R_ReserveOpenings (int count);
+// The arrays that grew are level memory: called when that is freed.
+void R_PSPResetPlanes (void);
+#endif
 void R_ClearPlanes (void);
 
 void

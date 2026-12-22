@@ -109,6 +109,30 @@ R_InstallSpriteLump
 {
     int		r;
 	
+#ifdef __PSP__
+    // Lumps vanilla stopped at: ones that aren't part of a sprite or are for
+    // other ports are left out, of two for one view the last one counts.
+    if (frame >= 29 || rotation > 8)
+	return;
+    if ((int) frame > maxframe)
+	maxframe = frame;
+    if (rotation == 0)
+    {
+	for (r = 0; r < 8; r++)
+	{
+	    sprtemp[frame].lump[r] = lump - firstspritelump;
+	    sprtemp[frame].flip[r] = (byte) flipped;
+	}
+	sprtemp[frame].rotate = false;
+    }
+    else
+    {
+	sprtemp[frame].lump[rotation - 1] = lump - firstspritelump;
+	sprtemp[frame].flip[rotation - 1] = (byte) flipped;
+	sprtemp[frame].rotate = true;
+    }
+    return;
+#endif
     if (frame >= 29 || rotation > 8)
 	I_Error("R_InstallSpriteLump: "
 		"Bad frame characters in lump %i", lump);
@@ -221,6 +245,11 @@ void R_InitSpriteDefs(const char **namelist)
 		    patched = W_GetNumForName (lumpinfo[l]->name);
 		else
 		    patched = l;
+#ifdef __PSP__
+		// A lump of that name outside of the sprites isn't one.
+		if (patched < firstspritelump || patched > lastspritelump)
+		    patched = l;
+#endif
 
 		R_InstallSpriteLump (patched, frame, rotation, false);
 
@@ -242,6 +271,37 @@ void R_InitSpriteDefs(const char **namelist)
 		
 	maxframe++;
 	
+#ifdef __PSP__
+	// Fill the gaps with a view that is there.
+	for (frame = 0 ; frame < maxframe ; frame++)
+	{
+	    int from, to;
+
+	    if ((int) sprtemp[frame].rotate == -1)
+	    {
+		fprintf (stderr, "R_InitSprites: No patches found for %s "
+			 "frame %c\n", spritename, frame + 'A');
+		for (from = 0; from < maxframe; from++)
+		{
+		    if ((int) sprtemp[from].rotate != -1)
+			break;
+		}
+		sprtemp[frame] = sprtemp[from];
+	    }
+	    for (to = 0; to < 8; to++)
+	    {
+		for (from = 0; from < 8 && sprtemp[frame].lump[to] == -1;
+		     from++)
+		{
+		    if (sprtemp[frame].lump[from] != -1)
+		    {
+			sprtemp[frame].lump[to] = sprtemp[frame].lump[from];
+			sprtemp[frame].flip[to] = sprtemp[frame].flip[from];
+		    }
+		}
+	    }
+	}
+#endif
 	for (frame = 0 ; frame < maxframe ; frame++)
 	{
 	    switch ((int)sprtemp[frame].rotate)
@@ -282,7 +342,16 @@ void R_InitSpriteDefs(const char **namelist)
 //
 // GAME FUNCTIONS
 //
+#ifdef __PSP__
+// Vanilla's number to start with, more from the zone when a view needs it.
+#define MOSTVISSPRITES  1024
+static vissprite_t	first_vissprites[MAXVISSPRITES];
+static vissprite_t	*vissprites = first_vissprites;
+static int		maxvissprites = MAXVISSPRITES;
+static boolean		vissprites_full;
+#else
 vissprite_t	vissprites[MAXVISSPRITES];
+#endif
 vissprite_t*	vissprite_p;
 int		newvissprite;
 
@@ -321,10 +390,40 @@ void R_ClearSprites (void)
 //
 vissprite_t	overflowsprite;
 
+#ifdef __PSP__
+void R_PSPResetVisSprites (void)
+{
+    vissprites = first_vissprites;
+    maxvissprites = MAXVISSPRITES;
+    vissprites_full = false;
+}
+#endif
+
 vissprite_t* R_NewVisSprite (void)
 {
+#ifdef __PSP__
+    if (vissprite_p == &vissprites[maxvissprites])
+    {
+	vissprite_t *more = NULL;
+
+	if (!vissprites_full && maxvissprites < MOSTVISSPRITES)
+	    more = Z_TryMalloc (maxvissprites * 2 * sizeof(*more), PU_LEVEL);
+	if (more == NULL)
+	{
+	    vissprites_full = true;
+	    return &overflowsprite;
+	}
+	memcpy (more, vissprites, maxvissprites * sizeof(*more));
+	if (vissprites != first_vissprites)
+	    Z_Free (vissprites);
+	vissprite_p = more + maxvissprites;
+	vissprites = more;
+	maxvissprites *= 2;
+    }
+#else
     if (vissprite_p == &vissprites[MAXVISSPRITES])
 	return &overflowsprite;
+#endif
     
     vissprite_p++;
     return vissprite_p-1;
@@ -434,7 +533,11 @@ R_DrawVisSprite
 	texturecolumn = frac>>FRACBITS;
 #ifdef RANGECHECK
 	if (texturecolumn < 0 || texturecolumn >= SHORT(patch->width))
+#ifdef __PSP__
+	    continue;           // rounding, in very wide or far sprites
+#else
 	    I_Error ("R_DrawSpriteRange: bad texturecolumn");
+#endif
 #endif
 	column = (column_t *) ((byte *)patch +
 			       LONG(patch->columnofs[texturecolumn]));
@@ -507,14 +610,22 @@ void R_ProjectSprite (mobj_t* thing)
     // decide which patch to use for sprite relative to player
 #ifdef RANGECHECK
     if ((unsigned int) thing->sprite >= (unsigned int) numsprites)
+#ifdef __PSP__
+	return;                 // (as an invalid frame below)
+#else
 	I_Error ("R_ProjectSprite: invalid sprite number %i ",
 		 thing->sprite);
+#endif
 #endif
     sprdef = &sprites[thing->sprite];
 #ifdef RANGECHECK
     if ( (thing->frame&FF_FRAMEMASK) >= sprdef->numframes )
+#ifdef __PSP__
+	return;                 // a DeHackEd patch's frame without a picture
+#else
 	I_Error ("R_ProjectSprite: invalid sprite frame %i : %i ",
 		 thing->sprite, thing->frame);
+#endif
 #endif
     sprframe = &sprdef->spriteframes[ thing->frame & FF_FRAMEMASK];
 
@@ -670,14 +781,22 @@ void R_DrawPSprite (pspdef_t* psp)
     // decide which patch to use
 #ifdef RANGECHECK
     if ( (unsigned)psp->state->sprite >= (unsigned int) numsprites)
+#ifdef __PSP__
+	return;
+#else
 	I_Error ("R_ProjectSprite: invalid sprite number %i ",
 		 psp->state->sprite);
+#endif
 #endif
     sprdef = &sprites[psp->state->sprite];
 #ifdef RANGECHECK
     if ( (psp->state->frame & FF_FRAMEMASK)  >= sprdef->numframes)
+#ifdef __PSP__
+	return;
+#else
 	I_Error ("R_ProjectSprite: invalid sprite frame %i : %i ",
 		 psp->state->sprite, psp->state->frame);
+#endif
 #endif
     sprframe = &sprdef->spriteframes[ psp->state->frame & FF_FRAMEMASK ];
 

@@ -445,7 +445,11 @@ void S_StartSound(void *origin_p, int sfx_id)
     // check for bogus sound #
     if (sfx_id < 1 || sfx_id > NUMSFX)
     {
+#ifdef __PSP__
+        return;         // a DeHackEd patch took a monster's sound away
+#else
         I_Error("Bad sfx #: %d", sfx_id);
+#endif
     }
 
     sfx = &S_sfx[sfx_id];
@@ -654,11 +658,43 @@ void S_StartMusic(int m_id)
     S_ChangeMusic(m_id, false);
 }
 
+#ifdef __PSP__
+// A song that isn't in Doom's formats: some WADs have whole MP3 or Ogg files
+// as music, megabytes in the zone that nothing here plays from a lump. This
+// takes their place, so that a music pack file of that name still plays.
+#define BIGGEST_SONG    (512 * 1024)
+static byte no_song[16];
+
+static int CacheSong(musicinfo_t *music)
+{
+    int len = W_LumpLength(music->lumpnum);
+
+    if (len > BIGGEST_SONG)
+    {
+        music->data = no_song;
+        return sizeof(no_song);
+    }
+    music->data = W_CacheLumpNum(music->lumpnum, PU_STATIC);
+    return len;
+}
+
+static void ReleaseSong(musicinfo_t *music)
+{
+    if (music->data != no_song)
+    {
+        W_ReleaseLumpNum(music->lumpnum);
+    }
+}
+#endif
+
 void S_ChangeMusic(int musicnum, int looping)
 {
     musicinfo_t *music = NULL;
     char namebuf[9];
     void *handle;
+#ifdef __PSP__
+    int song_len;
+#endif
 
     // The Doom IWAD file has two versions of the intro music: d_intro
     // and d_introa.  The latter is used for OPL playback.
@@ -702,12 +738,15 @@ void S_ChangeMusic(int musicnum, int looping)
         music->lumpnum = W_GetNumForName(namebuf);
     }
 
+#ifdef __PSP__
+    song_len = CacheSong(music);
+    I_PSPSetMusicLump(music->lumpnum);
+    handle = I_RegisterSong(music->data, song_len);
+#else
     music->data = W_CacheLumpNum(music->lumpnum, PU_STATIC);
 
-#ifdef __PSP__
-    I_PSPSetMusicLump(music->lumpnum);
-#endif
     handle = I_RegisterSong(music->data, W_LumpLength(music->lumpnum));
+#endif
 #ifdef __PSP__
     // As above for the AdLib: known only now that there is no music pack
     // file for d_intro. (After unregistering it, d_introa takes its place.)
@@ -715,13 +754,13 @@ void S_ChangeMusic(int musicnum, int looping)
      && W_CheckNumForName("D_INTROA") >= 0)
     {
         I_UnRegisterSong(handle);
-        W_ReleaseLumpNum(music->lumpnum);
+        ReleaseSong(music);
 
         music = &S_music[mus_introa];
         music->lumpnum = W_GetNumForName("D_INTROA");
-        music->data = W_CacheLumpNum(music->lumpnum, PU_STATIC);
+        song_len = CacheSong(music);
         I_PSPSetMusicLump(music->lumpnum);
-        handle = I_RegisterSong(music->data, W_LumpLength(music->lumpnum));
+        handle = I_RegisterSong(music->data, song_len);
     }
 #endif
     music->handle = handle;
@@ -777,7 +816,11 @@ void S_StopMusic(void)
 
         I_StopSong();
         I_UnRegisterSong(mus_playing->handle);
+#ifdef __PSP__
+        ReleaseSong(mus_playing);
+#else
         W_ReleaseLumpNum(mus_playing->lumpnum);
+#endif
         mus_playing->data = NULL;
         mus_playing = NULL;
     }

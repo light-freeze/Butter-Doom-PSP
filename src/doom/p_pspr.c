@@ -55,6 +55,13 @@ P_SetPsprite
     pspdef_t*	psp;
     state_t*	state;
 	
+#ifdef __PSP__
+    // As in P_SetMobjState.
+    static int depth;
+    int cycles = 0;
+
+    ++depth;
+#endif
     psp = &player->psprites[position];
 	
     do
@@ -77,6 +84,14 @@ P_SetPsprite
 	    psp->sy = state->misc2 << FRACBITS;
 	}
 	
+#ifdef __PSP__
+	if (depth > 64 || ++cycles > 10000)
+	{
+	    psp->tics = 1;
+	    break;
+	}
+#endif
+
 	// Call action routine.
 	// Modified handling.
 	if (state->action.acp2)
@@ -89,6 +104,9 @@ P_SetPsprite
 	stnum = psp->state->nextstate;
 	
     } while (!psp->tics);
+#ifdef __PSP__
+    --depth;
+#endif
     // an initial state of 0 could cycle through
 }
 

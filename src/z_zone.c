@@ -67,6 +67,9 @@ typedef struct
 static memzone_t *mainzone;
 static boolean zero_on_free;
 static boolean scan_on_free;
+#ifdef __PSP__
+static boolean zone_try;        // Z_TryMalloc: return NULL when full
+#endif
 
 
 //
@@ -283,6 +286,12 @@ Z_Malloc
         if (rover == start)
         {
             // scanned all the way around the list
+#ifdef __PSP__
+            if (zone_try)
+            {
+                return NULL;
+            }
+#endif
             I_Error ("Z_Malloc: failed on allocation of %i bytes", size);
         }
 	
@@ -354,6 +363,40 @@ Z_Malloc
 }
 
 
+
+#ifdef __PSP__
+//
+// Z_TryMalloc
+// For things the game can do without. Leaves TRY_RESERVE for those it
+// can't, and doesn't throw out the whole cache for an allocation that has
+// no chance.
+//
+#define TRY_RESERVE     (1024 * 1024)
+
+void *Z_TryMalloc(int size, int tag)
+{
+    void *result;
+
+    if (Z_FreeMemory() < size + TRY_RESERVE)
+    {
+        return NULL;
+    }
+
+    zone_try = true;
+    result = Z_Malloc(size, tag, NULL);
+    zone_try = false;
+
+    return result;
+}
+#endif
+
+
+#ifdef __PSP__
+void Z_Rewind(void)
+{
+    mainzone->rover = mainzone->blocklist.next;
+}
+#endif
 
 //
 // Z_FreeTags

@@ -190,7 +190,12 @@ static sprite_frame_t *FindSpriteFrame(char *name, int frame)
     {
         sprite_frame_t *cur = &sprite_frames[i];
 
+#ifdef __PSP__
+        // The frame first: thousands of sprites are looked up here.
+        if (cur->frame == frame && !strncasecmp(cur->sprname, name, 4))
+#else
         if (!strncasecmp(cur->sprname, name, 4) && cur->frame == frame)
+#endif
         {
             return cur;
         }
@@ -383,6 +388,24 @@ static void GenerateSpriteList(void)
 //  * All Sprites and Flats are ignored, with the assumption they have 
 //    already been merged into the IWAD's sections.
 
+#ifdef __PSP__
+// Whether a section that starts at PWAD lump i is closed further on. One that
+// isn't would hide every lump after it, maps included.
+static boolean SectionEnds(int i, const char *end1, const char *end2)
+{
+    for (; i < pwad.numlumps; ++i)
+    {
+        if (!strncasecmp(pwad.lumps[i]->name, end1, 8)
+         || !strncasecmp(pwad.lumps[i]->name, end2, 8))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+#endif
+
 static void DoMerge(void)
 {
     section_t current_section;
@@ -504,11 +527,17 @@ static void DoMerge(void)
                 if (!strncasecmp(lump->name, "F_START", 8)
                  || !strncasecmp(lump->name, "FF_START", 8))
                 {
+#ifdef __PSP__
+                    if (SectionEnds(i, "FF_END", "F_END"))
+#endif
                     current_section = SECTION_FLATS;
                 }
                 else if (!strncasecmp(lump->name, "S_START", 8)
                       || !strncasecmp(lump->name, "SS_START", 8))
                 {
+#ifdef __PSP__
+                    if (SectionEnds(i, "SS_END", "S_END"))
+#endif
                     current_section = SECTION_SPRITES;
                 }
                 else
@@ -597,6 +626,10 @@ void W_MergeFile(const char *filename)
     // Perform the merge
 
     DoMerge();
+#ifdef __PSP__
+    Z_Free(sprite_frames);
+    sprite_frames = NULL;
+#endif
 }
 
 // Replace lumps in the given list with lumps from the PWAD

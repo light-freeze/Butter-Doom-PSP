@@ -298,7 +298,7 @@ void P_LineOpening (line_t* linedef)
     sector_t*	front;
     sector_t*	back;
 	
-    if (linedef->sidenum[1] == -1)
+    if (linedef->sidenum[1] == NO_INDEX)
     {
 	// single sided line
 	openrange = 0;
@@ -471,7 +471,7 @@ P_BlockLinesIterator
   boolean(*func)(line_t*) )
 {
     int			offset;
-    short*		list;
+    blockmap_t*		list;
     line_t*		ld;
 	
     if (x<0
@@ -538,7 +538,14 @@ P_BlockThingsIterator
 //
 // INTERCEPT ROUTINES
 //
+#ifdef __PSP__
+// As many as a trace crosses, on the heap once it is over the first ones.
+static intercept_t	first_intercepts[MAXINTERCEPTS];
+static intercept_t*	intercepts = first_intercepts;
+static int		maxintercepts = MAXINTERCEPTS;
+#else
 intercept_t	intercepts[MAXINTERCEPTS];
+#endif
 intercept_t*	intercept_p;
 
 divline_t 	trace;
@@ -546,6 +553,30 @@ boolean 	earlyout;
 int		ptflags;
 
 static void InterceptsOverrun(int num_intercepts, intercept_t *intercept);
+
+#ifdef __PSP__
+static void CheckIntercepts(void)
+{
+    int count = intercept_p - intercepts;
+    intercept_t *more;
+
+    if (count < maxintercepts)
+	return;
+
+    more = malloc(maxintercepts * 2 * sizeof(*more));
+    if (more == NULL)
+    {
+	--intercept_p;          // the last one makes way
+	return;
+    }
+    memcpy(more, intercepts, count * sizeof(*more));
+    if (intercepts != first_intercepts)
+	free(intercepts);
+    intercepts = more;
+    intercept_p = more + count;
+    maxintercepts *= 2;
+}
+#endif
 
 //
 // PIT_AddLineIntercepts.
@@ -599,6 +630,9 @@ PIT_AddLineIntercepts (line_t* ld)
     }
     
 	
+#ifdef __PSP__
+    CheckIntercepts();
+#endif
     intercept_p->frac = frac;
     intercept_p->isaline = true;
     intercept_p->d.line = ld;
@@ -649,6 +683,9 @@ PIT_CompatAddLineIntercepts(line_t *ld)
         return false; // stop checking
     }
 
+#ifdef __PSP__
+    CheckIntercepts();
+#endif
     intercept_p->frac = frac;
     intercept_p->isaline = true;
     intercept_p->d.line = ld;
@@ -713,6 +750,9 @@ boolean PIT_AddThingIntercepts (mobj_t* thing)
     if (frac < 0)
 	return true;		// behind source
 
+#ifdef __PSP__
+    CheckIntercepts();
+#endif
     intercept_p->frac = frac;
     intercept_p->isaline = false;
     intercept_p->d.thing = thing;
@@ -877,7 +917,11 @@ static void InterceptsOverrun(int num_intercepts, intercept_t *intercept)
 {
     int location;
 
+#ifdef __PSP__
+    if (num_intercepts <= MAXINTERCEPTS_ORIGINAL || !EMULATE_OVERRUNS)
+#else
     if (num_intercepts <= MAXINTERCEPTS_ORIGINAL)
+#endif
     {
         // No overrun
 

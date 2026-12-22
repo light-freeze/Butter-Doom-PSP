@@ -124,6 +124,10 @@ animdef_t		animdefs[] =
     {-1,        "",             "",             0},
 };
 
+#ifdef __PSP__
+#undef MAXANIMS
+#define MAXANIMS                256
+#endif
 anim_t		anims[MAXANIMS];
 anim_t*		lastanim;
 
@@ -137,11 +141,83 @@ anim_t*		lastanim;
 // of 64.
 #define MAXLINEANIMS1_2         66
 
+#ifdef __PSP__
+int numlinespecials;
+line_t **linespeciallist;       // as many as the level has
+#else
 short numlinespecials;
 line_t *linespeciallist[MAXLINEANIMS1_2];
+#endif
 
 
 
+#ifdef __PSP__
+extern int firstflat, lastflat;         // r_data.c
+
+static int FlatNum (const char *name)
+{
+    int i;
+
+    for (i = lastflat; i >= firstflat; i--)
+    {
+	if (!strncasecmp (lumpinfo[i]->name, name, 8))
+	    return i - firstflat;
+    }
+    return -1;
+}
+
+static void AddAnim (int istexture, const char *startname,
+		     const char *endname, int speed)
+{
+    int start = istexture ? R_CheckTextureNumForName (startname)
+			  : FlatNum (startname);
+    int end = istexture ? R_CheckTextureNumForName (endname)
+			: FlatNum (endname);
+
+    // Another game's, or a cycle that a WAD broke by moving one end of it.
+    if (start == -1 || end <= start || lastanim == anims + MAXANIMS)
+	return;
+
+    lastanim->istexture = istexture;
+    lastanim->basepic = start;
+    lastanim->picnum = end;
+    lastanim->numpics = end - start + 1;
+    lastanim->speed = speed > 0 ? speed : 8;
+    lastanim++;
+}
+
+// Vanilla's list, or an ANIMATED lump, Boom's way to replace it: 23 bytes
+// each, whether it is a texture, the last and first name and the speed, up
+// to a 255.
+void P_InitPicAnims (void)
+{
+    int lump = W_CheckNumForName ("ANIMATED");
+    int i;
+
+    lastanim = anims;
+    if (lump != -1)
+    {
+	const byte *p = W_CacheLumpNum (lump, PU_STATIC);
+
+	for (i = 0; (i + 1) * 23 <= W_LumpLength (lump) && p[0] != 255;
+	     i++, p += 23)
+	{
+	    int speed = p[19] | (p[20] << 8) | (p[21] << 16);
+
+	    // (Higher ones mean a swirling flat in some ports.)
+	    if (speed < 65536 && p[22] == 0)
+		AddAnim (p[0] & 1, (const char *) p + 10,
+			 (const char *) p + 1, speed);
+	}
+	W_ReleaseLumpNum (lump);
+	return;
+    }
+
+    for (i = 0; animdefs[i].istexture != -1; i++)
+	AddAnim (animdefs[i].istexture, DEH_String (animdefs[i].startname),
+		 DEH_String (animdefs[i].endname), animdefs[i].speed);
+}
+#else
 void P_InitPicAnims (void)
 {
     int		i;
@@ -186,6 +262,7 @@ void P_InitPicAnims (void)
     }
 	
 }
+#endif
 
 
 
@@ -341,6 +418,26 @@ P_FindNextHighestFloor
     fixed_t     height = currentheight;
     fixed_t     heightlist[MAX_ADJOINING_SECTORS + 2];
     fixed_t     last_height_0 = 0;
+
+#ifdef __PSP__
+    // Any number of neighbours.
+    if (!EMULATE_OVERRUNS)
+    {
+	boolean found = false;
+
+	for (i = 0; i < sec->linecount; i++)
+	{
+	    other = getNextSector(sec->lines[i], sec);
+	    if (other && other->floorheight > currentheight
+	     && (!found || other->floorheight < height))
+	    {
+		height = other->floorheight;
+		found = true;
+	    }
+	}
+	return height;
+    }
+#endif
 
     for (i=0, h=0; i < sec->linecount; i++)
     {
@@ -1101,6 +1198,9 @@ void P_PlayerInSpecialSector (player_t* player)
 	break;
 			
       default:
+#ifdef __PSP__
+	break;          // another port's: a normal floor here
+#endif
 	I_Error ("P_PlayerInSpecialSector: "
 		 "unknown special %i",
 		 sector->special);
@@ -1499,17 +1599,23 @@ void P_SpawnSpecials (void)
     
     //	Init line EFFECTs
     numlinespecials = 0;
+#ifdef __PSP__
+    linespeciallist = Z_Malloc((NumScrollers() + 1) * sizeof(line_t *),
+			       PU_LEVEL, 0);
+#endif
     for (i = 0;i < numlines; i++)
     {
 	switch(lines[i].special)
 	{
 	  case 48:
+#ifndef __PSP__
             if (numlinespecials >= maxlineanims)
             {
                 I_Error("P_SpawnSpecials: Too many scrolling wall linedefs "
                         "(%d)! (Vanilla limit is %d)", NumScrollers(),
                         maxlineanims);
             }
+#endif
 	    // EFFECT FIRSTCOL SCROLL+
 	    linespeciallist[numlinespecials] = &lines[i];
 	    numlinespecials++;
