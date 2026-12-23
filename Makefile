@@ -113,7 +113,7 @@ dist: EBOOT.PBP
 # The release zip: dist/ plus the shareware WAD, which has to be the
 # unmodified v1.9 (make_release.py checks it), and the Ultrasound patches.
 # No other WAD is included.
-SHAREWARE_WAD = ../assets/DOOM1.WAD
+SHAREWARE_WAD = ../assets/wads/DOOM1.WAD
 ULTRASOUND_DIR = ../assets/ultrasound
 RELEASE_ZIP = ../release/Butter-Doom-PSP-$(BUTTER_VERSION).zip
 

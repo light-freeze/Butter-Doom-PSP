@@ -362,7 +362,7 @@ SDL2_mixer packages:
 ./build.sh release  # the release zip
 ```
 
-`release` needs the unmodified shareware v1.9 `doom1.wad` (its checksum is verified) at `../assets/DOOM1.WAD`, or give
+`release` needs the unmodified shareware v1.9 `doom1.wad` (its checksum is verified) at `../assets/wads/DOOM1.WAD`, or give
 its path with `SHAREWARE_WAD=<path>`, and the Ultrasound patches in `../assets/ultrasound`, or `ULTRASOUND_DIR=<path>`.
 Neither is kept in the repository.
 
