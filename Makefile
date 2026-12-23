@@ -25,7 +25,7 @@ TXT_OBJS = $(patsubst %.c,%.o,$(wildcard textscreen/*.c))
 OPL_OBJS = opl/opl.o opl/opl_queue.o opl/dbopl.o
 PCS_OBJS = pcsound/pcsound.o pcsound/pcsound_sdl.o
 
-OBJS = psp/psp_platform.o psp/psp_sysctrl.o psp/psp_osk.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o psp/psp_opl.o psp/psp_gus.o psp/psp_gussynth.o psp/psp_hud.o psp/psp_sysbuttons.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
+OBJS = psp/psp_platform.o psp/psp_sysctrl.o psp/psp_osk.o psp/psp_launcher.o psp/psp_video.o psp/psp_mp3music.o psp/psp_sound.o psp/psp_me.o psp/psp_opl.o psp/psp_gus.o psp/psp_gussynth.o psp/psp_mid2mus.o psp/psp_hud.o psp/psp_sysbuttons.o $(COMMON_OBJS) $(GAME_OBJS) $(TXT_OBJS) $(OPL_OBJS) $(PCS_OBJS)
 
 INCDIR = psp src textscreen opl pcsound $(PSPDEV)/psp/include/SDL2
 
@@ -69,12 +69,13 @@ ART_NAMES = doom-bigupper-controls doom-bigupper-controls_caps \
             doom-bigfont-mp3 doom-bigfont-gravis doom-bigfont-adlib \
             doom-bigupper-hud doom-bigupper-classic \
             doom-bigupper-minimal-1 doom-bigupper-minimal-2 \
-            doom-bigupper-off \
+            doom-bigupper-off doom-bigupper-media-engine doom-bigupper-trial \
             freedoom-big-controls freedoom-big-always-run \
             freedoom-big-sound freedoom-big-cheats freedoom-big-music \
             freedoom-big-mp3 freedoom-big-gravis freedoom-big-adlib \
             freedoom-big-hud freedoom-big-classic freedoom-big-minimal-1 \
             freedoom-big-minimal-2 freedoom-big-off \
+            freedoom-big-media-engine freedoom-big-trial \
             freedoom-big-read-this
 # The picker's backdrops (doom_bg, doom_2_bg, tnt_bg, plutonia_bg) were
 # dropped for release, not being original art: each game's backdrop is the

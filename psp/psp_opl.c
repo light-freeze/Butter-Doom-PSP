@@ -12,6 +12,11 @@
 // i_oplmusic.c asks to be called back when the next note is due; the thread
 // renders up to that moment, calls it, and goes on.
 //
+// The emulator runs on the Media Engine when it can (psp_me.h): register
+// writes and render requests are collected in a job, which the Media Engine
+// works through once a block, while this thread sleeps. Without it the
+// same job runs here.
+//
 
 #ifdef __PSP__
 
@@ -27,6 +32,8 @@
 #include "opl_internal.h"
 #include "opl_queue.h"
 
+#include "psp_me.h"
+
 #define OUTPUT_RATE     44100
 #define BLOCK_SAMPLES   512         // 11.6 ms
 
@@ -41,6 +48,7 @@
 void DBOPL_Init(unsigned int rate);
 void DBOPL_WriteReg(unsigned int reg, unsigned int value);
 void DBOPL_Generate(int *output, unsigned int samples);
+void DBOPL_State(void **start, unsigned int *size);
 
 // Guards everything below, and is OPL_Lock: held while a block is rendered.
 // Recursive, as callbacks use the other functions.
@@ -56,12 +64,81 @@ static SceUID thread_id = -1;
 static int hw_channel = -1;
 static volatile int thread_quit;
 
-static int mix[BLOCK_SAMPLES];
+// Register writes (register << 8 | value) and render requests
+// (OP_GENERATE | samples) not yet done, and where the samples go.
+#define MAX_OPS         4096
+#define OP_GENERATE     0x80000000u
+
+typedef struct
+{
+    unsigned int num_ops;
+    int *mix;
+    unsigned int ops[MAX_OPS];
+} job_t;
+
+static job_t job;
+static unsigned int mixed;          // samples of this block done
+static unsigned int queued;         // samples of this block in the job
+
+// Written by the Media Engine.
+static int mix[BLOCK_SAMPLES] PSPME_ALIGN;
 static short out_buf[2][BLOCK_SAMPLES * 2] __attribute__((aligned(64)));
 
 static uint64_t Now(void)
 {
     return samples_played * OPL_SECOND / OUTPUT_RATE;
+}
+
+// On the Media Engine or here.
+static void RunJob(void *arg)
+{
+    const job_t *j = arg;
+    int *m = j->mix;
+    unsigned int i;
+
+    for (i = 0; i < j->num_ops; ++i)
+    {
+        unsigned int op = j->ops[i];
+
+        if (op & OP_GENERATE)
+        {
+            DBOPL_Generate(m, op & 0xFFFF);
+            m += op & 0xFFFF;
+        }
+        else
+        {
+            DBOPL_WriteReg(op >> 8, op & 0xFF);
+        }
+    }
+}
+
+static void Flush(void)
+{
+    pspme_range_t ranges[2];
+
+    if (job.num_ops == 0)
+    {
+        return;
+    }
+
+    DBOPL_State(&ranges[0].start, &ranges[0].size);
+    ranges[1].start = mix;
+    ranges[1].size = sizeof(mix);
+    job.mix = mix + mixed;
+    PSPMe_Run(RunJob, &job, ranges, 2);
+
+    mixed += queued;
+    queued = 0;
+    job.num_ops = 0;
+}
+
+static void AddOp(unsigned int op)
+{
+    if (job.num_ops == MAX_OPS)
+    {
+        Flush();
+    }
+    job.ops[job.num_ops++] = op;
 }
 
 // Render one block into out. Returns 0 if there is nothing to play.
@@ -116,9 +193,13 @@ static int RenderBlock(short *out)
             samples_played += count;
         }
 
-        DBOPL_Generate(mix + filled, count);
+        AddOp(OP_GENERATE | count);
+        queued += count;
         filled += count;
     }
+
+    Flush();
+    mixed = 0;
 
     SDL_UnlockMutex(lock);
 
@@ -207,6 +288,8 @@ static int OPL_PSP_Init(unsigned int port_base)
     paused = 0;
     tail = 0;
     thread_quit = 0;
+    job.num_ops = 0;
+    mixed = queued = 0;
 
     DBOPL_Init(OUTPUT_RATE);
 
@@ -261,7 +344,7 @@ static void OPL_PSP_PortWrite(opl_port_t port, unsigned int value)
     else if (port == OPL_DATA_PORT)
     {
         SDL_LockMutex(lock);
-        DBOPL_WriteReg(register_num, value);
+        AddOp(register_num << 8 | (value & 0xFF));
         SDL_UnlockMutex(lock);
     }
 }

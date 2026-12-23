@@ -21,6 +21,7 @@
 
 #include "config.h"
 
+#include "psp_me.h"
 #include "psp_mp3music.h"
 #include "psp_platform.h"
 #include "psp_sysbuttons.h"
@@ -70,12 +71,14 @@ static int PowerCallback(int unknown, int info, void *common)
         suspend_start_ms = PSP_Ticks();
         power_suspended = 1;
         PSPMp3_Suspend();       // waits (briefly) for the song to close
+        PSPMe_Suspend();        // and for a call to the Media Engine
     }
     else if ((info & PSP_POWER_CB_RESUME_COMPLETE) && power_suspended)
     {
         suspended_ms += PSP_Ticks() - suspend_start_ms;
         power_suspended = 0;
         ++resume_count;
+        PSPMe_Resume();
         PSPMp3_Resume();
     }
 

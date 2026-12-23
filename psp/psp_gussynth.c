@@ -5,6 +5,10 @@
 // envelope in logarithmic steps. The mixing loops are what costs: about a
 // 1/400th of the CPU per voice at 22050 Hz on a PSP-1001.
 //
+// Gus_Render runs on the Media Engine when it can (psp_me.h): what it
+// changes is in `pl', in cache lines of its own, and it uses no floating
+// point (pitches are worked out in 1/1024 semitones with tables).
+//
 
 #include <ctype.h>
 #include <math.h>
@@ -18,6 +22,14 @@
 #endif
 
 #include "psp_gussynth.h"
+
+#ifdef __PSP__
+#include "psp_me.h"
+#else
+#define PSPME_ALIGN __attribute__((aligned(64)))
+typedef struct { void *start; unsigned int size; } pspme_range_t;
+#define PSPMe_Run(func, arg, ranges, n) (func)(arg)
+#endif
 
 #define VOICES      32
 #define FRAC        12
@@ -56,7 +68,8 @@ typedef struct
     unsigned int loop_len;      // likewise; loops end at length; 0: no loop
     int rate, mode, balance;
     int scale_key, scale_factor;
-    float low, high, root;      // Hz
+    unsigned int low, high, root;   // 1/1000 Hz
+    int pitch;                  // log2 of the step at key 0, see SetPitch
     int env_step[6];            // 12-bit volume << 9 per 1/44100 s
     int env_to[6];
 } sample_t;
@@ -85,7 +98,7 @@ typedef struct
 typedef struct
 {
     int program, volume, expression, pan, sustain, vel;
-    float bend;
+    int bend;                   // 1/64 semitones
 } channel_t;
 
 gus_stats_t gus_stats;
@@ -95,15 +108,62 @@ static char map_name[INSTRUMENTS][16];
 static unsigned char map_to[INSTRUMENTS];
 static patch_t patches[INSTRUMENTS];
 
-static voice_t voices[VOICES];
-static channel_t channels[16];
-static const unsigned char *score, *score_at, *score_end;
-static int out_rate, looping, playing, wait_samples, tick_frac;
+static const unsigned char *score, *score_end;
+static int out_rate, looping;
+static int rate_pitch;                  // log2 of out_rate, see SetPitch
+static int volume_to;                   // 0-127 << 16
 
-static int volume_to, volume_now;       // 0-127 << 16
-static int limiter;                     // 0-4096
+#define OUT_MAX     512
 
-static int mix[BLOCK * 2];
+// What the player changes while it renders.
+typedef struct
+{
+    voice_t voices[VOICES];
+    channel_t channels[16];
+    const unsigned char *score_at;
+    int playing, wait_samples, tick_frac;
+    int volume_now;                     // 0-127 << 16
+    int limiter;                        // 0-4096
+    int peak_voices, voice_samples;
+    int mix[BLOCK * 2];
+    int samples, result;                // of Render
+    short out[OUT_MAX * 2];
+} PSPME_ALIGN player_t;
+
+static player_t pl;
+
+// Pitch tables (SetPitch), and the key frequencies in 1/1000 Hz.
+#define PITCH_OCTAVE    12288           // 1/1024 semitones
+static unsigned int exp_hi[96], exp_lo[128];    // 2^(x / PITCH_OCTAVE) << 30
+static unsigned int key_mhz[128];
+
+static void InitTables(void)
+{
+    int i;
+
+    if (exp_lo[0] != 0)
+    {
+        return;
+    }
+    for (i = 0; i < 96; ++i)
+    {
+        exp_hi[i] = (unsigned int) (ldexp(pow(2.0, i * 128.0 / PITCH_OCTAVE),
+                                          30) + 0.5);
+    }
+    for (i = 0; i < 128; ++i)
+    {
+        exp_lo[i] = (unsigned int) (ldexp(pow(2.0, (double) i / PITCH_OCTAVE),
+                                          30) + 0.5);
+        key_mhz[i] = (unsigned int) (440000.0 * pow(2.0, (i - 69) / 12.0)
+                                     + 0.5);
+    }
+}
+
+// round(PITCH_OCTAVE * log2(x))
+static int PitchLog(double x)
+{
+    return (int) floor(PITCH_OCTAVE * log2(x) + 0.5);
+}
 
 // --- Files -------------------------------------------------------------
 
@@ -147,6 +207,7 @@ void Gus_SetPatches(const char *dir, const char *map, int map_len)
     const char *end = map + map_len;
     int i;
 
+    InitTables();
     Gus_Unload();
     snprintf(patch_dir, sizeof(patch_dir), "%s", dir);
     for (i = 0; i < INSTRUMENTS; ++i)
@@ -240,9 +301,9 @@ static int LoadSample(sample_t *s, const unsigned char *h, file_t f)
 
     memset(s, 0, sizeof(*s));
     s->rate = Get16(h + 20);
-    s->low = Get32(h + 22) / 1000.0f;
-    s->high = Get32(h + 26) / 1000.0f;
-    s->root = Get32(h + 30) / 1000.0f;
+    s->low = Get32(h + 22);
+    s->high = Get32(h + 26);
+    s->root = Get32(h + 30);
     s->balance = h[36] > 15 ? 7 : h[36];
     s->mode = mode;
     s->scale_key = Get16(h + 56);
@@ -268,7 +329,7 @@ static int LoadSample(sample_t *s, const unsigned char *h, file_t f)
     n = loop ? le : size;
     total = loop && (mode & MODE_BIDIR) ? n + (le - ls) : n;
     if (n == 0 || size > MAX_SAMPLES || total > MAX_SAMPLES
-     || s->rate == 0 || s->root <= 0)
+     || s->rate == 0 || s->root == 0)
     {
         Skip(f, Get32(h + 8));
         return 0;
@@ -311,6 +372,9 @@ static int LoadSample(sample_t *s, const unsigned char *h, file_t f)
     }
     Put(s, total, loop ? At(s, ls) : 0);    // for the interpolation
 
+    // The step at key 0 is rate / root * 440 Hz * 2^(-69 / 12) << FRAC.
+    s->pitch = PitchLog(s->rate * 440000.0 / s->root * (1 << FRAC))
+             - 69 * 1024;
     s->length = total << FRAC;
     s->loop_len = loop ? (total - ls) << FRAC : 0;
     gus_stats.bytes += (total + 1) * width;
@@ -411,8 +475,8 @@ void Gus_Unload(void)
 {
     int i;
 
-    playing = 0;
-    memset(voices, 0, sizeof(voices));
+    pl.playing = 0;
+    memset(pl.voices, 0, sizeof(pl.voices));
     for (i = 0; i < INSTRUMENTS; ++i)
     {
         FreePatch(&patches[i]);
@@ -492,8 +556,8 @@ int Gus_LoadSong(const unsigned char *mus, int len, const volatile int *cancel)
     int chan, a, b, last, type, i, loaded = 0;
     void *reserve;
 
-    playing = 0;
-    memset(voices, 0, sizeof(voices));
+    pl.playing = 0;
+    memset(pl.voices, 0, sizeof(pl.voices));
     gus_stats.patches = gus_stats.missing = gus_stats.no_memory = 0;
 
     if (len < 16 || memcmp(mus, "MUS\x1a", 4) != 0 || Get16(mus + 6) >= len)
@@ -558,31 +622,39 @@ int Gus_LoadSong(const unsigned char *mus, int len, const volatile int *cancel)
 
 // --- Voices ------------------------------------------------------------
 
-static float KeyHz(float key)
-{
-    return 440.0f * powf(2.0f, (key - 69.0f) / 12.0f);
-}
-
+// The step through the sample per output sample, << FRAC: 2^(p / 12288)
+// with p = the sample's pitch + the key in 1/1024 semitones - the rate's.
 static void SetPitch(voice_t *v)
 {
     const sample_t *s = v->s;
-    float key = s->scale_key
-              + (v->key - s->scale_key) * s->scale_factor / 1024.0f;
-    float inc;
+    int p = s->pitch - rate_pitch + s->scale_key * 1024
+          + (v->key - s->scale_key) * s->scale_factor;
+    unsigned int octave, rest;
 
     if (!v->drum)
     {
-        key += channels[v->chan].bend;
+        p += pl.channels[v->chan].bend * 16;
     }
-    inc = KeyHz(key) / s->root * s->rate / out_rate * (1 << FRAC);
-    v->inc = inc < 1.0f ? 1 : inc > 256.0f * (1 << FRAC)
-           ? 256 << FRAC : (unsigned int) inc;
+    if (p < 0)
+    {
+        v->inc = 1;
+        return;
+    }
+    octave = p / PITCH_OCTAVE;
+    if (octave >= 8 + FRAC)
+    {
+        v->inc = 256 << FRAC;
+        return;
+    }
+    rest = p % PITCH_OCTAVE;
+    v->inc = (unsigned int) ((unsigned long long) exp_hi[rest >> 7]
+                             * exp_lo[rest & 127] >> 30) >> (30 - octave);
 }
 
 // After a note starts or its channel changes.
 static void SetVolume(voice_t *v)
 {
-    const channel_t *c = &channels[v->chan];
+    const channel_t *c = &pl.channels[v->chan];
     int gain = v->vel * v->vel;                     // 0-16129
     int pan = c->pan + (v->s->balance - 7) * 8;
 
@@ -598,10 +670,10 @@ static void NoteOn(int chan, int key, int vel)
 {
     int drum = chan == PERCUSSION, i;
     const patch_t *p = &patches[map_to[drum ? 128 + key
-                                            : channels[chan].program]];
+                                            : pl.channels[chan].program]];
     const sample_t *s;
     voice_t *v = NULL;
-    float hz = KeyHz(key), best = 1e9f;
+    unsigned int hz = key_mhz[key & 127], best = 0xFFFFFFFFu;
 
     if (p->state != 1 || vel == 0)
     {
@@ -611,7 +683,8 @@ static void NoteOn(int chan, int key, int vel)
     s = &p->s[0];
     for (i = 0; i < p->num && !drum; ++i)
     {
-        float d = fabsf(p->s[i].root - hz);
+        unsigned int d = p->s[i].root > hz ? p->s[i].root - hz
+                                           : hz - p->s[i].root;
 
         if (hz >= p->s[i].low && hz <= p->s[i].high)
         {
@@ -627,14 +700,14 @@ static void NoteOn(int chan, int key, int vel)
 
     for (i = 0; i < VOICES; ++i)
     {
-        if (!voices[i].on)
+        if (!pl.voices[i].on)
         {
-            v = &voices[i];
+            v = &pl.voices[i];
         }
-        else if (voices[i].chan == chan && voices[i].key == key)
+        else if (pl.voices[i].chan == chan && pl.voices[i].key == key)
         {
             // The same key again: the old note fades in a few milliseconds.
-            voices[i].cut = 1;
+            pl.voices[i].cut = 1;
         }
     }
     if (v == NULL)
@@ -644,12 +717,12 @@ static void NoteOn(int chan, int key, int vel)
 
         for (i = 0; i < VOICES; ++i)
         {
-            level = (voices[i].left >> 16) + (voices[i].right >> 16)
-                  + (voices[i].released || voices[i].cut ? 0 : 1 << 20);
+            level = (pl.voices[i].left >> 16) + (pl.voices[i].right >> 16)
+                  + (pl.voices[i].released || pl.voices[i].cut ? 0 : 1 << 20);
             if (level < least)
             {
                 least = level;
-                v = &voices[i];
+                v = &pl.voices[i];
             }
         }
     }
@@ -787,7 +860,7 @@ static void MixVoice(voice_t *v, int n, int time)
 {
     const sample_t *s = v->s;
     unsigned int pos = v->pos, inc = v->inc, length = s->length;
-    int *m = mix, *end = mix + n * 2;
+    int *m = pl.mix, *end = pl.mix + n * 2;
     int alive, e, amp, l, r, dl, dr, to_left, to_right;
 
     alive = Envelope(v, time);
@@ -877,10 +950,10 @@ static void Rewind(void)
 {
     int i;
 
-    score_at = score;
+    pl.score_at = score;
     for (i = 0; i < 16; ++i)
     {
-        channel_t *c = &channels[i];
+        channel_t *c = &pl.channels[i];
 
         memset(c, 0, sizeof(*c));
         c->volume = 100;
@@ -892,21 +965,25 @@ static void Rewind(void)
 
 void Gus_Start(int rate, int loop)
 {
-    memset(voices, 0, sizeof(voices));
+    memset(pl.voices, 0, sizeof(pl.voices));
+    InitTables();
     out_rate = rate;
+    rate_pitch = PitchLog(rate);
     looping = loop;
-    wait_samples = tick_frac = 0;
-    limiter = 4096;
-    volume_now = volume_to;
+    pl.wait_samples = pl.tick_frac = 0;
+    pl.limiter = 4096;
+    pl.volume_now = volume_to;
+    pl.peak_voices = 0;
+    pl.voice_samples = 0;
     gus_stats.peak_voices = 0;
     gus_stats.voice_samples = 0;
-    playing = 1;
+    pl.playing = 1;
     Rewind();
 }
 
 void Gus_Stop(void)
 {
-    playing = 0;
+    pl.playing = 0;
 }
 
 void Gus_SetVolume(int volume)
@@ -923,22 +1000,22 @@ static void Tick(void)
     {
         channel_t *c;
 
-        type = Event(&score_at, &chan, &a, &b, &last);
-        c = &channels[chan];
+        type = Event(&pl.score_at, &chan, &a, &b, &last);
+        c = &pl.channels[chan];
 
         if (type == EV_END)
         {
             for (i = 0; i < VOICES; ++i)
             {
-                if (voices[i].on)
+                if (pl.voices[i].on)
                 {
-                    Release(&voices[i]);
+                    Release(&pl.voices[i]);
                 }
             }
-            playing = looping;
+            pl.playing = looping;
             Rewind();
             // Not at once: an empty song must not hang the player.
-            wait_samples += out_rate / 100;
+            pl.wait_samples += out_rate / 100;
             return;
         }
         if (type == EV_ON)
@@ -952,7 +1029,7 @@ static void Tick(void)
         }
         if (type == EV_BEND)
         {
-            c->bend = (a - 128) / 64.0f;
+            c->bend = a - 128;
         }
         else if (type == EV_CONTROL)
         {
@@ -968,7 +1045,7 @@ static void Tick(void)
 
         for (i = 0; i < VOICES; ++i)
         {
-            voice_t *v = &voices[i];
+            voice_t *v = &pl.voices[i];
 
             if (!v->on || v->chan != chan)
             {
@@ -1009,51 +1086,51 @@ static void Tick(void)
         }
     } while (!last);
 
-    t = Delay(&score_at) * out_rate + tick_frac;    // 140 ticks a second
-    wait_samples += t / 140;
-    tick_frac = t % 140;
+    t = Delay(&pl.score_at) * out_rate + pl.tick_frac;    // 140 ticks a second
+    pl.wait_samples += t / 140;
+    pl.tick_frac = t % 140;
 }
 
 // Loudness, limiter and volume, from mix to out.
 static void Output(short *out, int n)
 {
-    int peak = 0, gain, step, i, limit = limiter;
-    const int *m = mix, *end = mix + n * 2;
+    int peak = 0, gain, step, i, limit = pl.limiter;
+    const int *m = pl.mix, *end = pl.mix + n * 2;
 
     for (i = 0; i < n * 2; ++i)
     {
         // GAIN_BITS and the quarter of full scale.
-        int x = mix[i] >> (GAIN_BITS + 2 - 4);      // 4 bits more
+        int x = pl.mix[i] >> (GAIN_BITS + 2 - 4);      // 4 bits more
 
         x = (x * (LOUDNESS >> 5)) >> (4 + 8 - 5);
-        mix[i] = x;
+        pl.mix[i] = x;
         x ^= x >> 31;
         peak = x > peak ? x : peak;
     }
 
     // Down at once for a peak (within a few samples, below, so it doesn't
     // click), back up over about a third of a second.
-    limiter += (4096 - limiter) * n >> 12;
-    if (peak * (limiter >> 2) >> 10 > LIMIT)
+    pl.limiter += (4096 - pl.limiter) * n >> 12;
+    if (peak * (pl.limiter >> 2) >> 10 > LIMIT)
     {
-        limiter = LIMIT * 4096 / peak;
+        pl.limiter = LIMIT * 4096 / peak;
     }
 
-    gain = volume_now >> 8;
-    if (volume_now != volume_to)
+    gain = pl.volume_now >> 8;
+    if (pl.volume_now != volume_to)
     {
         // The whole range in 23 ms at 22050 Hz.
-        int by = n << 14, d = volume_to - volume_now;
+        int by = n << 14, d = volume_to - pl.volume_now;
 
-        volume_now += d > by ? by : d < -by ? -by : d;
+        pl.volume_now += d > by ? by : d < -by ? -by : d;
     }
-    step = ((volume_now >> 8) - gain) / n;
+    step = ((pl.volume_now >> 8) - gain) / n;
 
     while (m != end)
     {
         int g, x, y;
 
-        limit += (limiter - limit) >> 3;
+        limit += (pl.limiter - limit) >> 3;
         g = ((gain >> 3) * limit) >> 12;            // 0-4064
         x = (m[0] * g) >> 12;
         y = (m[1] * g) >> 12;
@@ -1065,47 +1142,73 @@ static void Output(short *out, int n)
     }
 }
 
-int Gus_Render(short *out, int samples)
+static int Render(short *out, int samples)
 {
     int i, n, time, active = 0;
 
     while (samples > 0)
     {
-        while (playing && wait_samples <= 0)
+        while (pl.playing && pl.wait_samples <= 0)
         {
             Tick();
         }
         n = samples < BLOCK ? samples : BLOCK;
-        if (playing && wait_samples < n)
+        if (pl.playing && pl.wait_samples < n)
         {
-            n = wait_samples;
+            n = pl.wait_samples;
         }
         time = n * 44100 / out_rate;
 
-        memset(mix, 0, n * 2 * sizeof(int));
+        memset(pl.mix, 0, n * 2 * sizeof(int));
         active = 0;
         for (i = 0; i < VOICES; ++i)
         {
-            if (voices[i].on)
+            if (pl.voices[i].on)
             {
                 ++active;
-                MixVoice(&voices[i], n, time);
+                MixVoice(&pl.voices[i], n, time);
             }
         }
-        if (active > gus_stats.peak_voices)
+        if (active > pl.peak_voices)
         {
-            gus_stats.peak_voices = active;
+            pl.peak_voices = active;
         }
-        gus_stats.voice_samples += active * n;
+        pl.voice_samples += active * n;
 
         Output(out, n);
         out += n * 2;
         samples -= n;
-        if (playing)
+        if (pl.playing)
         {
-            wait_samples -= n;
+            pl.wait_samples -= n;
         }
     }
 
-    return playing || active;
+    return pl.playing || active;
+}
+
+// On the Media Engine or here.
+static void RenderJob(void *arg)
+{
+    pl.result = Render(pl.out, pl.samples);
+}
+
+int Gus_Render(short *out, int samples)
+{
+    static const pspme_range_t range = { &pl, sizeof(pl) };
+    int result = 0;
+
+    while (samples > 0)
+    {
+        pl.samples = samples < OUT_MAX ? samples : OUT_MAX;
+        PSPMe_Run(RenderJob, NULL, &range, 1);
+        memcpy(out, pl.out, pl.samples * 2 * sizeof(short));
+        out += pl.samples * 2;
+        samples -= pl.samples;
+        result = pl.result;
+    }
+    gus_stats.peak_voices = pl.peak_voices;
+    gus_stats.voice_samples = pl.voice_samples;
+
+    return result;
 }

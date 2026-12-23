@@ -37,6 +37,10 @@
 #include "w_wad.h"
 #include "z_zone.h"
 
+#ifdef __PSP__
+#include "i_timer.h"
+#endif
+
 // when to clip out sounds
 // Does not fit the large outdoor areas.
 
@@ -775,11 +779,21 @@ void S_ChangeMusic(int musicnum, int looping)
 #ifdef __PSP__
 void S_PSPRestartMusic(void)
 {
+    S_PSPRestartMusicAround(NULL);
+}
+
+// Stop the song, call between() while no music plays, start it again.
+void S_PSPRestartMusicAround(void (*between)(void))
+{
     int musicnum;
     boolean was_paused = mus_paused;
 
     if (mus_playing == NULL)
     {
+        if (between != NULL)
+        {
+            between();
+        }
         return;
     }
 
@@ -790,6 +804,12 @@ void S_PSPRestartMusic(void)
     }
 
     S_StopMusic();
+    if (between != NULL)
+    {
+        // Let a music thread finish the block it is on.
+        I_Sleep(100);
+        between();
+    }
     mus_paused = false;
     S_ChangeMusic(musicnum, mus_looping);
 

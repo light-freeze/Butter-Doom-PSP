@@ -73,6 +73,7 @@ void S_StopMusic(void);
 #ifdef __PSP__
 // Start the current song again, after psp_music_type changed.
 void S_PSPRestartMusic(void);
+void S_PSPRestartMusicAround(void (*between)(void));
 #endif
 
 // Stop and resume music, during game PAUSE.

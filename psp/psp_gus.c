@@ -24,6 +24,7 @@
 
 #include "psp_gus.h"
 #include "psp_gussynth.h"
+#include "psp_mid2mus.h"
 #include "psp_platform.h"
 
 #define OUTPUT_RATE     44100
@@ -45,6 +46,8 @@ static SDL_mutex *lock;
 static volatile int song_state = SONG_NONE;
 static const unsigned char *song_data;
 static int song_len;
+// A MIDI song converted to MUS (load thread only; kept while it plays).
+static unsigned char *converted;
 static int play_wanted, play_looping;   // PlaySong came
 static int sounding;                    // the player has something to render
 static int paused;
@@ -126,7 +129,7 @@ static int LoadThread(SceSize args, void *argp)
 {
     for (;;)
     {
-        int ok;
+        int ok, bad_midi;
 
         sceKernelWaitSema(load_request, 1, NULL);
         if (quit)
@@ -141,8 +144,28 @@ static int LoadThread(SceSize args, void *argp)
         }
 
         // Nothing is rendered until StartSong, so no lock is needed here.
-        ok = !cancel && Gus_LoadSong(song_data, song_len, &cancel)
-          && gus_stats.no_memory == 0;
+        // The player reads only MUS: a MIDI song is converted first.
+        bad_midi = 0;
+        if (!cancel)
+        {
+            const unsigned char *mus = song_data;
+            int mus_len = song_len;
+
+            free(converted);
+            converted = NULL;
+            if (memcmp(song_data, "MThd", 4) == 0)
+            {
+                converted = MidToMus(song_data, song_len, &mus_len);
+                mus = converted;
+                bad_midi = converted == NULL;
+            }
+            ok = mus != NULL && Gus_LoadSong(mus, mus_len, &cancel)
+              && gus_stats.no_memory == 0;
+        }
+        else
+        {
+            ok = 0;
+        }
 
         SDL_LockMutex(lock);
         if (cancel)
@@ -160,6 +183,7 @@ static int LoadThread(SceSize args, void *argp)
         else
         {
             printf("Ultrasound music: can't play this song: %s\n",
+                   bad_midi ? "its MIDI data can't be read" :
                    gus_stats.no_memory > 0 ? "not enough memory"
                                            : "no patches for it");
             song_state = SONG_FAILED;
@@ -285,6 +309,8 @@ static void I_GUS_Shutdown(void)
     }
     EndThread(&load_thread);
     EndThread(&play_thread);
+    free(converted);
+    converted = NULL;
 
     if (load_request >= 0)
     {
@@ -440,7 +466,8 @@ static void I_GUS_StopSong(void)
 
 static void *I_GUS_RegisterSong(void *data, int len)
 {
-    if (len < 16 || memcmp(data, "MUS\x1a", 4) != 0)
+    if (len < 16 || (memcmp(data, "MUS\x1a", 4) != 0
+                  && memcmp(data, "MThd", 4) != 0))
     {
         return NULL;
     }

@@ -1559,8 +1559,16 @@ void InitTables( void ) {
 
 #include <new>
 
-alignas(DBOPL::Chip) static unsigned char chip_memory[sizeof(DBOPL::Chip)];
+// In cache lines of its own: the Media Engine renders it (psp_me.h).
+alignas(64) static unsigned char chip_memory[(sizeof(DBOPL::Chip) + 63) & ~63];
 static DBOPL::Chip *chip;
+
+// The memory the chip's state is in.
+extern "C" void DBOPL_State(void **start, unsigned int *size)
+{
+	*start = chip_memory;
+	*size = sizeof(chip_memory);
+}
 
 extern "C" void DBOPL_Init(unsigned int rate)
 {

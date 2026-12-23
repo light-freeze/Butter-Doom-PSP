@@ -16,8 +16,8 @@ Version 1.4.0.
 - Every button and analog stick direction can be remapped in-game (Options > Controls). Supports binding to all PSP system buttons except for Home.
 - A choice of HUD: Doom's status bar, a minimal HUD in the corners of the screen (with or without the face), or none.
 - Taking screenshots, not initially bound to any button.
-- Music from MP3 files, decoded by the PSP's own audio hardware. Songs without an MP3 file play from the WAD, as on a
-  Gravis Ultrasound or an AdLib sound card.
+- Music from MP3 files, decoded by the PSP's own audio hardware. Songs without an MP3 file play from the WAD (MIDI songs
+  included), as on a Gravis Ultrasound or an AdLib sound card, on the PSP's second processor, the media engine.
 - Suspend and resume support.
 - Sensible default controls. I find existing Doom ports don't have very natural controls. This control scheme maps strafe 
   to the shoulder buttons, and move/turn on thumbstick, which lets you move fluidly. I'm no pro Doom player, but I was
@@ -30,8 +30,9 @@ Version 1.4.0.
 - Your own copy of the game data (the WAD files). **No game data is included.** The Steam/GOG releases of
   Ultimate Doom, Doom II and Final Doom contain them.
 - Optionally, MP3's of the music files. Without them the game plays the WAD's own music as a Gravis Ultrasound or
-  AdLib card would, which takes some processor time. The PSP supports native MP3 decoding on the media engine processor, so
-  MP3 music is the fastest choice. You must furnish your own MP3 files, look at the Music Files section for a list
+  AdLib card would, on the PSP's second processor, the media engine, so it takes almost no time from the game (on the
+  PSP-2000 and later only once switched on, see [Music](#music)). The PSP also decodes MP3 natively, and MP3 music needs the
+  least memory. You must furnish your own MP3 files, look at the Music Files section for a list
   of file names to use. I suggest music packs made with the Roland SC-55 sound module, which provides the most authentic
   recreation of Doom's music.
 
@@ -116,10 +117,16 @@ music pack; any song without one is played from the WAD, in one of two ways:
 - **Gravis Ultrasound**: with recorded instruments, as on the Gravis Ultrasound card. The release includes a
   set of instrument files (patches) in `ms0:/PSP/GAME/BUTTERDOOM/ultrasound/`. It uses up to 1.5 MB of memory.
 - **AdLib**: synthesized, as on the AdLib and Sound Blaster cards of many PCs of the time. It takes over when there are
-  no Ultrasound patches or not enough memory for a song's, and for custom WADs' songs in MIDI format.
+  no Ultrasound patches or not enough memory for a song's.
 
 **Options > Sound Volume > Music** chooses what comes first: MP3, Gravis or AdLib. The current song starts again when
 you change it.
+
+The Gravis and AdLib music is played by the PSP's second processor, the media engine, so it takes almost no time from
+the game. On a PSP-1000 this is always on. On the PSP-2000, PSP-3000 and PSP Go it hasn't been tested yet, so it starts
+off, and **Options > Sound Volume > Media Engine** switches it on as a trial for that session only. If the game keeps
+running fine, choose Media Engine again and confirm to keep it on. If the game ever freezes with it on, set
+`psp_media_engine` to 1 in `chocolate-doom.cfg` to turn it off again.
 
 You can also [use your own Ultrasound patches](#using-your-own-ultrasound-patches).
 
@@ -311,6 +318,7 @@ Most settings are in the menus. A few more are in `chocolate-doom.cfg` in the ga
 | `smooth_pixel_scaling` | 1 | 0: sharp (unfiltered) scaling of the menus and status bar. |
 | `vanilla_savegame_limit` | 0 | 1: stop with an error, as the original did, when a save is larger than its limit. Off because Freedoom's larger maps can exceed it. |
 | `psp_ultrasound_rate` | 22050 | 44100: the Ultrasound music at twice the sample rate, for twice the processor time. |
+| `psp_media_engine` | 1 | Where the Gravis and AdLib music is played. 1: on the media engine on a PSP-1000, on the main processor on later models. 2: on the media engine on every model (set by keeping it on in the menu). 0: always on the main processor, also on a PSP-1000. |
 
 Sound effect and music volumes are stored per game in `settings/<game>.cfg`; everything else is shared.
 
@@ -372,6 +380,24 @@ available at: https://github.com/light-freeze/Butter-Doom-PSP
 - AdLib emulation: DBOPL from [DOSBox](https://www.dosbox.com/), in the version of
   [DOSBox Staging](https://www.dosbox-staging.org/), © The DOSBox Team, GNU GPL version 2 or later.
 - Brightness levels from [Crispy Doom](https://github.com/fabiangreffrath/crispy-doom).
+- Running code on the media engine: based on [psp-media-engine-mist](https://github.com/mcidclan/psp-media-engine-mist)
+  and psp-media-engine-custom-core by mcidclan (m-c/d), MIT License:
+
+  > Copyright (c) 2026 m-c/d
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  > documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+  > the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+  > permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+  > the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+  > THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  > AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+  > TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  > SOFTWARE.
 - [SDL2](https://www.libsdl.org/), SDL2_mixer, libpng, zlib, libogg/libvorbis, libmodplug and the
   [pspdev](https://github.com/pspdev) PSP SDK.
 

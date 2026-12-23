@@ -39,6 +39,7 @@
 
 #ifdef __PSP__
 #include "psp_gus.h"
+#include "psp_me.h"
 #include "psp_mp3music.h"
 #include "psp_sound.h"
 
@@ -321,6 +322,10 @@ void I_InitSound(GameMission_t mission)
 
         if (!nomusic)
         {
+#ifdef __PSP__
+            // Before any music: setting it up restarts its program.
+            PSPMe_Start();
+#endif
             InitMusicModule();
             active_music_module = music_module;
         }
@@ -772,6 +777,7 @@ void I_BindSoundVariables(void)
 #ifdef __PSP__
     M_BindIntVariable("psp_music_type",          &psp_music_type);
     M_BindIntVariable("psp_ultrasound_rate",     &psp_ultrasound_rate);
+    M_BindIntVariable("psp_media_engine",        &psp_media_engine);
 #endif
     M_BindIntVariable("snd_sbport",              &snd_sbport);
     M_BindIntVariable("snd_sbirq",               &snd_sbirq);

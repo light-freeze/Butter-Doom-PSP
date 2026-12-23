@@ -88,6 +88,7 @@ static boolean psp_no_screensize;
 // The Options entry and the Controls page title (M_Init), or NULL.
 #include "psp_art.h"
 #include "psp_gus.h"
+#include "psp_me.h"
 #include "am_map.h"
 #include "st_stuff.h"
 static patch_t *psp_controls_patch;
@@ -97,6 +98,9 @@ static patch_t *psp_sound_patch;        // in place of M_SVOL, entry and title
 static patch_t *psp_cheats_patch;       // entry and title
 static patch_t *psp_music_patch;        // Sound > Music, and its choices
 static patch_t *psp_music_type_patch[PSP_NUM_MUSIC_TYPES];
+static patch_t *psp_me_patch;           // Sound > Media Engine
+static patch_t *psp_me_trial_patch;
+static const char *msgNames[2];         // M_DrawOptions
 static patch_t *psp_hud_patch;          // Options > HUD, and its choices
 static patch_t *psp_hud_choice_patch[PSP_NUM_HUDS];
 static patch_t *psp_help_title_patch;   // Read This! page title
@@ -293,6 +297,10 @@ static void M_PSPHud(int choice);
 static void M_PSPAlwaysRun(int choice);
 static void M_PSPCheats(int choice);
 static void M_PSPMusicType(int choice);
+static void M_PSPMediaEngine(int choice);
+static boolean psp_me_trial;           // M_PSPMediaEngine
+static int M_PSPMenuText(int x, int y, const char *text, const byte *tr,
+                         boolean draw);
 static boolean M_PSPControlsResponder(event_t *ev);
 static void M_PSPWriteTextScaled(int x, int y, const char *string, int scale);
 #endif
@@ -540,6 +548,7 @@ enum
     sfx_empty2,
 #ifdef __PSP__
     psp_musictype,
+    psp_mediaengine,
 #endif
     sound_end
 } sound_e;
@@ -552,6 +561,7 @@ menuitem_t SoundMenu[]=
     {-1,"",0,'\0'}
 #ifdef __PSP__
     ,{1,"",M_PSPMusicType,'t'}      // drawn as text in M_DrawSound
+    ,{1,"",M_PSPMediaEngine,'e'}    // likewise
 #endif
 };
 
@@ -1268,6 +1278,47 @@ void M_DrawSound(void)
                                  type == PSP_MUSIC_ADLIB ? "ADLIB" :
                                  type == PSP_MUSIC_ULTRASOUND ? "GRAVIS"
                                                               : "MP3", 2);
+        }
+    }
+
+    // Where the AdLib and Ultrasound music is rendered (not on the
+    // PSP-1000, M_Init): as Music above,
+    // then the WAD's On/Off (as Always Run) or the Trial picture. Without
+    // the pictures, text at 4/3: 2x doesn't fit the screen.
+    if (SoundDef.numitems > psp_mediaengine)
+    {
+        int on = PSPMe_Active(), y_row = SoundDef.y
+                                       + LINEHEIGHT * psp_mediaengine;
+
+        if (psp_me_patch != NULL
+         && (psp_me_trial_patch != NULL || !psp_me_trial))
+        {
+            int x = SoundDef.x;
+            int y = y_row + PSP_CONTROLS_ENTRY_DROP
+                  - PSP_FREEDOOM_CONTROLS_RAISE;
+
+            V_DrawPatchDirect(x, y, psp_me_patch);
+            x += SHORT(psp_me_patch->width)
+               + (gamevariant == freedoom ? 6 : 4);
+            if (on && psp_me_trial)
+            {
+                V_DrawPatchDirect(x, y, psp_me_trial_patch);
+            }
+            else
+            {
+                // Freedoom's M_MSGON/OFF have a left offset of 20.
+                V_DrawPatchDirect(x + (gamevariant == freedoom ? 20 : 0),
+                                  y_row, W_CacheLumpName(DEH_String(
+                                      msgNames[on ? 1 : 0]), PU_CACHE));
+            }
+        }
+        else
+        {
+            char text[32];
+
+            M_snprintf(text, sizeof(text), "MEDIA ENGINE: %s",
+                       !on ? "OFF" : psp_me_trial ? "TRIAL" : "ON");
+            M_PSPMenuText(SoundDef.x, y_row + 3, text, NULL, true);
         }
     }
 #endif
@@ -2289,6 +2340,79 @@ static void M_PSPMusicType(int choice)
     }
     S_PSPRestartMusic();
     M_SaveDefaults();
+}
+
+// Sound Volume > MEDIA ENGINE: where the AdLib and Ultrasound music is
+// rendered (psp_me.h), on models whose Media Engine program hasn't been
+// tried on hardware (PSP-2000 and later; the PSP-1000 has no such row).
+// Switching it on is a trial for this session: psp_media_engine is saved as 2 only once the player keeps
+// it (Cross on the row again), so a freeze leaves it off at the next start.
+static int psp_me_want;
+
+static void M_PSPMeSwitch(void)
+{
+    PSPMe_Enable(psp_me_want);
+}
+
+static void M_PSPMeSet(int on)
+{
+    psp_me_want = on;
+    S_PSPRestartMusicAround(M_PSPMeSwitch);
+}
+
+static void M_PSPMeKeepResponse(int key)
+{
+    psp_message_keeps_menu = true;
+    psp_me_trial = false;
+    if (key == key_menu_confirm)
+    {
+        psp_media_engine = 2;
+        M_SaveDefaults();
+    }
+    else
+    {
+        M_PSPMeSet(0);
+    }
+}
+
+static void M_PSPMediaEngine(int choice)
+{
+    if (PSPMe_Active())
+    {
+        if (psp_me_trial)
+        {
+            M_StartMessage("keep the media engine on?\n"
+                           "this saves the setting.\n"
+                           "yes {X} no {O}", M_PSPMeKeepResponse, true);
+            psp_message_gap_line = 1;
+            return;
+        }
+        M_PSPMeSet(0);
+        psp_media_engine = 1;
+        M_SaveDefaults();
+        return;
+    }
+
+    M_PSPMeSet(1);
+    if (!PSPMe_Active())
+    {
+        M_StartMessage("the media engine can't be used\n"
+                       "on this psp: the music stays\n"
+                       "on the main processor.\n\n" PRESSKEY, NULL, false);
+        psp_message_keeps_menu = true;
+    }
+    else
+    {
+        psp_me_trial = true;
+        M_StartMessage("this feature is untested for models\n"
+                       "2000 and above and may be unstable.\n\n"
+                       "the music now plays on the media\n"
+                       "engine, as a trial: it isn't saved.\n"
+                       "play for a while, then choose\n"
+                       "media engine again to keep it.\n\n" PRESSKEY,
+                       NULL, false);
+        psp_message_keeps_menu = true;
+    }
 }
 
 static void M_PSPControls(int choice)
@@ -4850,6 +4974,12 @@ void M_Drawer (void)
         y += PSP_CONTROLS_ENTRY_DROP
            - (psp_music_patch != NULL ? PSP_FREEDOOM_CONTROLS_RAISE : 0);
     }
+    if (currentMenu == &SoundDef && itemOn == psp_mediaengine)
+    {
+        y += psp_me_patch != NULL ? PSP_CONTROLS_ENTRY_DROP
+                                    - PSP_FREEDOOM_CONTROLS_RAISE
+                                  : -2;     // on the smaller text
+    }
     if (currentMenu == &OptionsDef
      && itemOn == psp_cheats - (psp_no_screensize ? 1 : 0))
     {
@@ -4950,6 +5080,13 @@ void M_Init (void)
 	{
 	    psp_hud = PSP_HUD_CLASSIC;
 	}
+    }
+
+    // The PSP-1000 always uses the Media Engine (user, 2026-12-23; only
+    // psp_media_engine 0 in the config turns it off): no Media Engine row.
+    if (PSPMe_Program() == 1)
+    {
+	SoundDef.numitems = psp_mediaengine;
     }
 #endif
     messageToPrint = 0;
@@ -5077,6 +5214,10 @@ void M_Init (void)
                     "doom-bigupper-minimal-2", "freedoom-big-minimal-2"},
                 {&psp_hud_choice_patch[PSP_HUD_OFF],
                     "doom-bigupper-off", "freedoom-big-off"},
+                {&psp_me_patch, "doom-bigupper-media-engine",
+                                "freedoom-big-media-engine"},
+                {&psp_me_trial_patch, "doom-bigupper-trial",
+                                      "freedoom-big-trial"},
             };
             int i;
 

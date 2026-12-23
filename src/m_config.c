@@ -824,6 +824,17 @@ static default_t extra_defaults_list[] =
     CONFIG_VARIABLE_INT(psp_ultrasound_rate),
 
     //!
+    // 1 (the default): the AdLib and Ultrasound music is rendered on the
+    // PSP's Media Engine, leaving the main CPU to the game, on models where
+    // that has been tested (PSP-1000, which has no menu row for it); it
+    // falls back to the main CPU if the Media Engine can't be used. 2: also
+    // on the PSP-2000 and later models (not yet tested on them; set by the
+    // Sound Volume menu). 0: always on the main CPU.
+    //
+
+    CONFIG_VARIABLE_INT(psp_media_engine),
+
+    //!
     // 1 (the default): native widescreen, the 3D view rendered at the
     // PSP's full 480x272 resolution. 0: the classic 4:3 picture.
     //
